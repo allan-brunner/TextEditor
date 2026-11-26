@@ -30,7 +30,8 @@ export class Theme {
             ["literal", "#ffcb6b"],
             ["identifier", "#82aaff"],
             ["operator", "#89ddff"],
-            ["special", "#f07178"]
+            ["special", "#f07178"],
+            ["type", "#4ec9b0"],
         ]);
     }
 
@@ -53,7 +54,8 @@ export class Theme {
             ["literal", "#d08770"],
             ["identifier", "#88c0d0"],
             ["operator", "#81a1c1"],
-            ["special", "#bf616a"]
+            ["special", "#bf616a"],
+            ["type", "#8fbcbb"],
         ]);
     }
 
@@ -76,7 +78,8 @@ export class Theme {
             ["literal", "#b58900"],
             ["identifier", "#6c71c4"],
             ["operator", "#93a1a1"],
-            ["special", "#dc322f"]
+            ["special", "#dc322f"],
+            ["type", "#b58900"],
         ]);
     }
 }

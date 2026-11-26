@@ -4,6 +4,9 @@ import { Theme } from "./view/theme.js";
 import { InputController } from "./controller/input.js";
 import { initHighlighter } from "./highlighters/index.js";
 import { saveDocument, deleteDocument } from "./storage.js";
+import { analyze } from "./qed/core/analyzer.js";
+import { tokenize } from "./qed/core/lexer.js";
+import { Parser } from "./qed/core/parser.js";
 
 export class Editor {
     constructor(canvas) {
@@ -32,6 +35,9 @@ export class Editor {
         this.openDocument("welcome.txt");
 
         this.input = new InputController(this, canvas);
+
+        this.diagnostics = [];
+        this.analysisTimer = null;
     }
 
     openDocument(id, initialText = null) {
@@ -54,16 +60,17 @@ export class Editor {
         }
         this.activeDoc = doc;
         this.syncMetadataAndStates(0);
+        this.analyzeActiveDocument();
         this.render();
     }
 
     createNewTab() {
         if (this.renamingTabId) this.finishRenameTab(true);
         let index = 1;
-        while (this.documents.has(`script_${index}.js`)) {
+        while (this.documents.has(`script_${index}.qed`)) {
             index++;
         }
-        const id = `script_${index}.js`;
+        const id = `script_${index}.qed`;
         const starter = `// ${id}\n\n`;
         this.openDocument(id, starter);
         this.scheduleSave();
@@ -71,6 +78,16 @@ export class Editor {
 
     get targetDoc() {
         return this.renamingTabId ? this.renameDoc : this.activeDoc;
+    }
+
+    createModuleLoader() {
+        return (importPath) => {
+            const doc =
+                this.documents.get(importPath) ??
+                this.documents.get(`${importPath}.qed`);
+            if (!doc) return undefined;
+            return new Parser(tokenize(doc.getText())).parseProgram();
+        };
     }
 
     startRenameTab(id) {
@@ -117,10 +134,24 @@ export class Editor {
         this.documents = updatedMap;
 
         this.syncMetadataAndStates(0);
+        this.analyzeActiveDocument();
         this.render();
 
         await deleteDocument(oldId);
         this.scheduleSave();
+    }
+
+    analyzeActiveDocument() {
+        if (!this.activeDoc || this.currentLang !== "QED") {
+            this.diagnostics = [];
+            return null;
+        }
+        const result = analyze(this.activeDoc.getText(), {
+            file: this.activeDoc.id,
+            moduleLoader: this.createModuleLoader(),
+        });
+        this.diagnostics = result.diagnostics;
+        return result;
     }
 
     async closeDocument(id) {
@@ -136,6 +167,7 @@ export class Editor {
             const firstRemainingId = this.documents.keys().next().value;
             this.switchDocument(firstRemainingId);
         } else {
+            this.analyzeActiveDocument();
             this.render();
         }
     }
@@ -154,6 +186,7 @@ export class Editor {
     onDocumentChanged(startLine = 0) {
         this.syncMetadataAndStates(startLine);
         this.scheduleSave();
+        this.scheduleAnalysis();
     }
 
     scheduleSave() {
@@ -169,6 +202,19 @@ export class Editor {
         }, 300);
     }
 
+    scheduleAnalysis() {
+        if (this.analysisTimer) clearTimeout(this.analysisTimer);
+        if (this.currentLang !== "QED") {
+            this.diagnostics = [];
+            return;
+        }
+        this.analysisTimer = setTimeout(() => {
+            this.analysisTimer = null;
+            this.analyzeActiveDocument();
+            this.render();
+        }, 150);
+    }
+
     toggleConsole(forceState = null) {
         this.consoleOpen = forceState !== null ? forceState : !this.consoleOpen;
         this.renderer.ensureVisibleCursor(this.activeDoc, this.consoleOpen);
@@ -181,14 +227,27 @@ export class Editor {
         this.render();
     }
 
-    logToConsole(text, type = "info") {
+    logToConsole(text, type = "info", meta = null) {
         const lines = String(text).split("\n");
         for (const line of lines) {
-            this.consoleLogs.push({ type, text: line });
+            this.consoleLogs.push(meta ? { type, text: line, ...meta } : { type, text: line });
         }
         const lineH = this.renderer.consoleLineHeight;
         const visibleH = this.renderer.consoleHeight - this.renderer.consoleHeaderHeight - 16;
         this.consoleScrollY = Math.max(0, this.consoleLogs.length * lineH - visibleH);
+        this.render();
+    }
+
+    jumpToLocation(file, line, column) {
+        if (file && this.documents.has(file) && this.activeDoc?.id !== file) {
+            this.switchDocument(file);
+        }
+        const doc = this.activeDoc;
+        if (!doc) return;
+        doc.inSelection = false;
+        doc.setCursor(Math.max(0, line - 1), Math.max(0, column - 1));
+        this.resetCaretBlink();
+        this.renderer.ensureVisibleCursor(doc, this.consoleOpen);
         this.render();
     }
 
@@ -199,10 +258,31 @@ export class Editor {
         const time = new Date().toLocaleTimeString();
 
         this.logToConsole(`[${time}] Running "${file}"...`, "info");
-        this.logToConsole(
-            `Error: Language "${lang}" is not supported by the interpreter yet.`,
-            "error"
-        );
+
+        if (lang !== "QED") {
+            this.logToConsole(
+                `Error: Language "${lang}" is not supported by the interpreter yet.`,
+                "error"
+            );
+            return;
+        }
+
+        const result = this.analyzeActiveDocument();
+        this.render();
+
+        if (!result.ok) {
+            for (const d of result.diagnostics) {
+                const targetFile = d.file ?? file;
+                this.logToConsole(
+                    `[${d.phase}] ${targetFile}:${d.line}:${d.column} — ${d.message}`,
+                    "error",
+                    { file: targetFile, line: d.line, column: d.column }
+                );
+            }
+            return;
+        }
+
+        this.logToConsole("Analysis passed (0 errors). Ready for VM execution.", "success");
     }
 
     copy(e) {
@@ -283,7 +363,8 @@ export class Editor {
                 consoleOpen: this.consoleOpen,
                 consoleLogs: this.consoleLogs,
                 consoleScrollY: this.consoleScrollY,
-                resizingConsole: Boolean(this.input?.resizingConsole)
+                resizingConsole: Boolean(this.input?.resizingConsole),
+                diagnostics: this.diagnostics
             }
         );
     }

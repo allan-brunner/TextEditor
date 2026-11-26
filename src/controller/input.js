@@ -79,6 +79,8 @@ export class InputController {
                     this.editor.toggleConsole();
                 } else if (hit.type === "clear_console") {
                     this.editor.clearConsole();
+                } else if (hit.type === "console_error") {
+                    this.editor.jumpToLocation(hit.file, hit.line, hit.column);
                 }
             }
             return;

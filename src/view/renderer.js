@@ -150,6 +150,17 @@ export class Renderer {
         const editorH = Math.max(0, h - editorTop - bottomPanelH);
         const nbLines = doc.getNbLines();
 
+        const allDiagnostics = uiState.diagnostics ?? [];
+        const activeDiagnostics = allDiagnostics.filter((d) => !d.file || d.file === doc.id);
+        const diagnosticsByLine = new Map();
+        for (const diag of activeDiagnostics) {
+            const lineIdx = Math.max(0, Math.min(nbLines - 1, diag.line - 1));
+            if (!diagnosticsByLine.has(lineIdx)) {
+                diagnosticsByLine.set(lineIdx, []);
+            }
+            diagnosticsByLine.get(lineIdx).push(diag);
+        }
+
         this.adjustPaddingWidth(nbLines);
 
         // Editor Background
@@ -222,6 +233,23 @@ export class Renderer {
 
                 pastNbChars = tokenEnd;
             }
+
+            const lineDiags = diagnosticsByLine.get(i);
+            if (lineDiags) {
+                for (const diag of lineDiags) {
+                    const startCol = Math.max(0, Math.min(lineContent.length, diag.column - 1));
+                    const spanChars = Math.max(1, diag.length);
+                    const sx = x + startCol * this.charWidth;
+                    const sw = spanChars * this.charWidth;
+                    const sy = y + this.fontSize + 2;
+                    const color =
+                        diag.severity === "warning"
+                            ? (theme.get("literal") ?? "#ffcb6b")
+                            : (theme.get("special") ?? "#f07178");
+
+                    this._drawSquiggle(sx, sy, sw, color);
+                }
+            }
         }
 
         // Caret
@@ -245,7 +273,18 @@ export class Renderer {
         for (let i = startLine; i < endLine; i++) {
             const y = editorTop + this.paddingHeight + i * this.lineHeight - doc.scrollY;
             const lineNumber = String(i + 1).padStart(this.log10NbLines, " ");
+            const hasError = diagnosticsByLine.has(i);
+
+            ctx.fillStyle = hasError
+                ? (theme.get("special") ?? "#f07178")
+                : (theme.get("gutter") ?? "rgba(255, 255, 255, 0.5)");
             ctx.fillText(lineNumber, 8, y);
+
+            if (hasError) {
+                ctx.beginPath();
+                ctx.arc(4, y + this.fontSize / 2, 2.5, 0, Math.PI * 2);
+                ctx.fill();
+            }
         }
         ctx.restore();
 
@@ -255,6 +294,10 @@ export class Renderer {
         // Draw Bottom Console Panel (if open)
         if (uiState.consoleOpen) {
             this._drawConsole(w, h, theme, mousePos, uiState);
+        }
+
+        if (activeDiagnostics.length > 0 && mousePos && !uiState.resizingConsole) {
+            this._drawDiagnosticTooltip(w, h, doc, diagnosticsByLine, theme, mousePos, uiState);
         }
 
         // Draw Custom Mouse Cursor on top of everything
@@ -619,6 +662,18 @@ export class Renderer {
             const entry = logs[i];
             const y = bodyTop + 8 + i * lineH - scrollY;
 
+            const isClickable = typeof entry.line === "number";
+            const rowHovered =
+                isClickable &&
+                mousePos &&
+                mousePos.y >= Math.max(bodyTop, y) &&
+                mousePos.y < Math.min(h, y + lineH);
+
+            if (rowHovered) {
+                ctx.fillStyle = theme.get("tabHoverBg") ?? "#161f33";
+                ctx.fillRect(0, y - 2, w, lineH);
+            }
+
             if (entry.type === "error") {
                 ctx.fillStyle = theme.get("special") ?? "#f07178";
             } else if (entry.type === "warn") {
@@ -630,6 +685,19 @@ export class Renderer {
             }
 
             ctx.fillText(`> ${entry.text}`, 12, y);
+
+            if (isClickable && y + lineH > bodyTop && y < h) {
+                this.uiHitboxes.push({
+                    type: "console_error",
+                    file: entry.file,
+                    line: entry.line,
+                    column: entry.column ?? 1,
+                    x: 0,
+                    y: Math.max(bodyTop, y),
+                    w,
+                    h: lineH,
+                });
+            }
         }
 
         ctx.restore();
@@ -701,6 +769,98 @@ export class Renderer {
             ctx.fill();
         }
 
+        ctx.restore();
+    }
+
+    _drawSquiggle(x, y, width, color) {
+        const ctx = this.ctx;
+        const step = 3.5;
+        const amp = 1.75;
+        const endX = x + Math.max(this.charWidth, width);
+
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+
+        let up = true;
+        for (let px = x + step; px < endX; px += step) {
+            ctx.lineTo(px, up ? y - amp : y + amp);
+            up = !up;
+        }
+        ctx.lineTo(endX, y);
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    _drawDiagnosticTooltip(w, h, doc, diagnosticsByLine, theme, mousePos, uiState) {
+        const bottomPanelH = uiState.consoleOpen ? this.consoleHeight : 0;
+        const editorBottom = h - bottomPanelH;
+
+        if (
+            mousePos.y <= this.topBarHeight ||
+            mousePos.y >= editorBottom ||
+            mousePos.x < this.paddingWidth
+        ) {
+            return;
+        }
+
+        const contentX = mousePos.x + doc.scrollX - this.paddingWidth;
+        const contentY = mousePos.y - this.topBarHeight + doc.scrollY - this.paddingHeight;
+        const hoverLine = Math.floor(contentY / this.lineHeight);
+        const hoverCol = Math.floor(contentX / this.charWidth);
+
+        const lineDiags = diagnosticsByLine.get(hoverLine);
+        if (!lineDiags) return;
+
+        const lineLen = doc.lineAt(hoverLine)?.content.length ?? 0;
+        const hit = lineDiags.find((d) => {
+            const startCol = Math.max(0, Math.min(lineLen, d.column - 1));
+            const endCol = startCol + Math.max(1, d.length);
+            return hoverCol >= startCol && hoverCol <= endCol;
+        });
+        if (!hit) return;
+
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.font = `12px ${this.fontFamily}`;
+        ctx.textBaseline = "middle";
+
+        const label = `[${hit.phase}] ${hit.message}`;
+        const padX = 10;
+        const boxH = 26;
+        const maxW = Math.max(160, w - 24);
+        const textW = ctx.measureText(label).width;
+        const boxW = Math.min(maxW, textW + padX * 2);
+
+        const startCol = Math.max(0, Math.min(lineLen, hit.column - 1));
+        const anchorX = this.paddingWidth + startCol * this.charWidth - doc.scrollX;
+        const anchorY =
+            this.topBarHeight + this.paddingHeight + hoverLine * this.lineHeight - doc.scrollY;
+
+        const boxX = Math.max(8, Math.min(w - boxW - 8, anchorX));
+        const boxY =
+            anchorY - boxH - 6 > this.topBarHeight
+                ? anchorY - boxH - 6
+                : anchorY + this.lineHeight + 6;
+
+        // Shadow & background
+        ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+        ctx.fillRect(boxX + 2, boxY + 2, boxW, boxH);
+
+        ctx.fillStyle = theme.get("topbarBg") ?? "#060911";
+        ctx.fillRect(boxX, boxY, boxW, boxH);
+
+        ctx.strokeStyle =
+            hit.severity === "warning"
+                ? (theme.get("literal") ?? "#ffcb6b")
+                : (theme.get("special") ?? "#f07178");
+        ctx.lineWidth = 1;
+        ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+        ctx.fillStyle = theme.get("foreground") ?? "#e6edf3";
+        ctx.fillText(label, boxX + padX, boxY + boxH / 2 + 1, boxW - padX * 2);
         ctx.restore();
     }
 }
