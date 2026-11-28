@@ -17,17 +17,46 @@ function numericTagOf(typeNode) {
     }
 }
 export class Compiler {
+    enclosing;
+    returnNumericTag;
     chunk = new Chunk();
     locals = [];
+    upvalues = [];
     globalNumericTags = new Map();
     loopStack = [];
-    scopeDepth = 0;
+    root;
+    scopeDepth;
     nextLocalSlot = 0;
     operandDepth = 0;
+    constructor(enclosing, returnNumericTag) {
+        this.enclosing = enclosing;
+        this.returnNumericTag = returnNumericTag;
+        this.root = enclosing ? enclosing.root : this;
+        this.scopeDepth = enclosing ? 1 : 0;
+    }
     compileProgram(stmts, returnLastExpr = false) {
-        for (let i = 0; i < stmts.length; i++) {
-            const stmt = stmts[i];
-            const isLast = i === stmts.length - 1;
+        for (const stmt of stmts) {
+            if (stmt.kind === "VarDecl") {
+                const tag = numericTagOf(stmt.typeAnnotation);
+                if (tag !== undefined) {
+                    this.globalNumericTags.set(stmt.name.lexeme, tag);
+                }
+            }
+        }
+        for (const stmt of stmts) {
+            if (stmt.kind === "FuncDecl") {
+                const fnLoc = locOf(stmt.identifier);
+                const proto = this.compileFunctionProto(stmt);
+                const protoIdx = this.chunk.addConstant({ kind: "Function", proto, upvalues: [] });
+                this.chunk.emitOpU16(OpCode.CLOSURE, protoIdx, fnLoc);
+                const nameIdx = this.chunk.addConstant(V.str(stmt.identifier.lexeme));
+                this.chunk.emitOpU16(OpCode.DEFINE_GLOBAL, nameIdx, fnLoc);
+            }
+        }
+        const runtimeStmts = stmts.filter((s) => s.kind !== "FuncDecl");
+        for (let i = 0; i < runtimeStmts.length; i++) {
+            const stmt = runtimeStmts[i];
+            const isLast = i === runtimeStmts.length - 1;
             if (returnLastExpr && isLast && stmt.kind === "ExprStmt") {
                 this.compileExpr(stmt.expr);
                 this.chunk.emitOp(OpCode.RETURN, NO_LOC);
@@ -46,7 +75,33 @@ export class Compiler {
             hasParens: true,
             localCount: this.nextLocalSlot,
             chunk: this.chunk,
-            upvalues: [],
+            upvalues: this.upvalues,
+        };
+    }
+    compileFunctionProto(stmt) {
+        const child = new Compiler(this, numericTagOf(stmt.returnType));
+        const fnLoc = locOf(stmt.identifier);
+        for (const param of stmt.params) {
+            const tag = numericTagOf(param.typeAnnotation);
+            const slot = child.declareLocal(param.name.lexeme, tag);
+            if (tag !== undefined && tag !== NumericTag.Int) {
+                const pLoc = locOf(param.name);
+                child.chunk.emitOpU16(OpCode.GET_LOCAL, slot, pLoc);
+                child.chunk.emitOpU8(OpCode.CAST_NUM, tag, pLoc);
+                child.chunk.emitOpU16(OpCode.SET_LOCAL, slot, pLoc);
+                child.chunk.emitOp(OpCode.POP, pLoc);
+            }
+        }
+        child.compileExpr(stmt.body);
+        child.emitNumericCast(child.returnNumericTag, fnLoc);
+        child.chunk.emitOp(OpCode.RETURN, fnLoc);
+        return {
+            name: stmt.identifier.lexeme,
+            arity: stmt.params.length,
+            hasParens: stmt.hasParens ?? true,
+            localCount: child.nextLocalSlot,
+            chunk: child.chunk,
+            upvalues: child.upvalues,
         };
     }
     beginScope() {
@@ -71,6 +126,35 @@ export class Compiler {
         for (let i = this.locals.length - 1; i >= 0; i--) {
             if (this.locals[i].name === name)
                 return this.locals[i];
+        }
+        return undefined;
+    }
+    addUpvalue(isLocal, index) {
+        for (let i = 0; i < this.upvalues.length; i++) {
+            if (this.upvalues[i].isLocal === isLocal && this.upvalues[i].index === index) {
+                return i;
+            }
+        }
+        const idx = this.upvalues.length;
+        this.upvalues.push({ isLocal, index });
+        return idx;
+    }
+    resolveUpvalue(name) {
+        if (!this.enclosing)
+            return undefined;
+        const local = this.enclosing.resolveLocal(name);
+        if (local) {
+            return {
+                index: this.addUpvalue(true, local.slot),
+                numericTag: local.numericTag,
+            };
+        }
+        const parentUp = this.enclosing.resolveUpvalue(name);
+        if (parentUp) {
+            return {
+                index: this.addUpvalue(false, parentUp.index),
+                numericTag: parentUp.numericTag,
+            };
         }
         return undefined;
     }
@@ -119,6 +203,18 @@ export class Compiler {
             case "ExprStmt": {
                 this.compileExpr(stmt.expr);
                 this.chunk.emitOp(OpCode.POP, NO_LOC);
+                return;
+            }
+            case "ReturnStmt": {
+                const loc = locOf(stmt.token);
+                if (stmt.returned) {
+                    this.compileExpr(stmt.returned);
+                    this.emitNumericCast(this.returnNumericTag, loc);
+                }
+                else {
+                    this.chunk.emitOp(OpCode.VOID, loc);
+                }
+                this.chunk.emitOp(OpCode.RETURN, loc);
                 return;
             }
             case "ContinueStmt": {
@@ -188,11 +284,15 @@ export class Compiler {
                 const local = this.resolveLocal(expr.name);
                 if (local) {
                     this.chunk.emitOpU16(OpCode.GET_LOCAL, local.slot, loc);
+                    return;
                 }
-                else {
-                    const nameIdx = this.chunk.addConstant(V.str(expr.name));
-                    this.chunk.emitOpU16(OpCode.GET_GLOBAL, nameIdx, locOf(expr.token));
+                const upvalue = this.resolveUpvalue(expr.name);
+                if (upvalue) {
+                    this.chunk.emitOpU16(OpCode.GET_UPVALUE, upvalue.index, loc);
+                    return;
                 }
+                const nameIdx = this.chunk.addConstant(V.str(expr.name));
+                this.chunk.emitOpU16(OpCode.GET_GLOBAL, nameIdx, loc);
                 return;
             }
             case "Assign": {
@@ -205,12 +305,17 @@ export class Compiler {
                 if (local) {
                     this.emitNumericCast(local.numericTag, loc);
                     this.chunk.emitOpU16(OpCode.SET_LOCAL, local.slot, loc);
+                    return;
                 }
-                else {
-                    this.emitNumericCast(this.globalNumericTags.get(expr.target.name), loc);
-                    const nameIdx = this.chunk.addConstant(V.str(expr.target.name));
-                    this.chunk.emitOpU16(OpCode.SET_GLOBAL, nameIdx, loc);
+                const upvalue = this.resolveUpvalue(expr.target.name);
+                if (upvalue) {
+                    this.emitNumericCast(upvalue.numericTag, loc);
+                    this.chunk.emitOpU16(OpCode.SET_UPVALUE, upvalue.index, loc);
+                    return;
                 }
+                this.emitNumericCast(this.root.globalNumericTags.get(expr.target.name), loc);
+                const nameIdx = this.chunk.addConstant(V.str(expr.target.name));
+                this.chunk.emitOpU16(OpCode.SET_GLOBAL, nameIdx, loc);
                 return;
             }
             case "Unary": {
@@ -273,8 +378,27 @@ export class Compiler {
                 const loc = locOf(expr.token);
                 this.beginScope();
                 try {
+                    const hoisted = new Map();
                     for (const stmt of expr.statements) {
-                        this.compileStmt(stmt);
+                        if (stmt.kind === "FuncDecl") {
+                            const fnLoc = locOf(stmt.identifier);
+                            const slot = this.declareLocal(stmt.identifier.lexeme);
+                            const constIdx = this.chunk.addConstant(V.void);
+                            this.chunk.emitOpU16(OpCode.CLOSURE, constIdx, fnLoc);
+                            this.chunk.emitOpU16(OpCode.SET_LOCAL, slot, fnLoc);
+                            this.chunk.emitOp(OpCode.POP, fnLoc);
+                            hoisted.set(stmt, { slot, constIdx });
+                        }
+                    }
+                    for (const stmt of expr.statements) {
+                        if (stmt.kind === "FuncDecl") {
+                            const info = hoisted.get(stmt);
+                            const proto = this.compileFunctionProto(stmt);
+                            this.chunk.constants[info.constIdx] = { kind: "Function", proto, upvalues: [] };
+                        }
+                        else {
+                            this.compileStmt(stmt);
+                        }
                     }
                     if (expr.returnExpr) {
                         this.compileExpr(expr.returnExpr);

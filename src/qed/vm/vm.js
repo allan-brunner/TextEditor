@@ -108,40 +108,61 @@ function complexPow(a, b) {
 }
 export class VM {
     stack = [];
+    frames = [];
     globals = new Map();
     stdout;
     maxSteps;
+    maxCallDepth;
     constructor(options = {}) {
         this.stdout = options.stdout ?? ((text) => console.log(text));
         this.maxSteps = options.maxSteps ?? 1_000_000;
+        this.maxCallDepth = options.maxCallDepth ?? 1024;
     }
     getGlobal(name) {
         return this.globals.get(name);
     }
     run(proto) {
         this.stack.length = 0;
-        const chunk = proto.chunk;
-        const locals = new Array(proto.localCount).fill(V.void);
-        let ip = 0;
+        this.frames.length = 0;
+        const rootClosure = { kind: "Function", proto, upvalues: [] };
+        this.pushCallFrame(rootClosure, [], NO_LOC);
+        let frame = this.frames[0];
+        let chunk = frame.closure.proto.chunk;
         let steps = 0;
-        const readU8 = () => chunk.code[ip++];
+        const syncFrame = () => {
+            frame = this.frames[this.frames.length - 1];
+            chunk = frame.closure.proto.chunk;
+        };
+        const pushOrAutoInvoke = (val, loc) => {
+            if (val.kind === "Function" && !val.proto.hasParens) {
+                this.pushCallFrame(val, [], loc);
+                syncFrame();
+            }
+            else {
+                this.stack.push(val);
+            }
+        };
+        const readU8 = () => chunk.code[frame.ip++];
         const readU16 = () => {
-            const val = (chunk.code[ip] << 8) | chunk.code[ip + 1];
-            ip += 2;
+            const val = (chunk.code[frame.ip] << 8) | chunk.code[frame.ip + 1];
+            frame.ip += 2;
             return val;
         };
         const readStringConst = () => {
             const c = chunk.constants[readU16()];
             if (!c || c.kind !== "String") {
-                throw new RuntimeError("Corrupt bytecode: expected string constant.", chunk.locationAt(ip));
+                throw new RuntimeError("Corrupt bytecode: expected string constant.", chunk.locationAt(frame.ip));
             }
             return c.value;
         };
-        while (ip < chunk.code.length) {
-            if (++steps > this.maxSteps) {
-                throw new RuntimeError(`Execution exceeded limit of ${this.maxSteps} instructions.`, chunk.locationAt(ip));
+        while (this.frames.length > 0) {
+            if (frame.ip >= chunk.code.length) {
+                return V.void;
             }
-            const opOffset = ip;
+            if (++steps > this.maxSteps) {
+                throw new RuntimeError(`Execution exceeded limit of ${this.maxSteps} instructions.`, chunk.locationAt(frame.ip));
+            }
+            const opOffset = frame.ip;
             const op = readU8();
             const loc = chunk.locationAt(opOffset);
             switch (op) {
@@ -168,12 +189,24 @@ export class VM {
                     break;
                 case OpCode.GET_LOCAL: {
                     const slot = readU16();
-                    this.stack.push(locals[slot]);
+                    this.stack.push(frame.locals[slot]);
                     break;
                 }
                 case OpCode.SET_LOCAL: {
                     const slot = readU16();
-                    locals[slot] = this.peek(0, loc);
+                    frame.locals[slot] = this.peek(0, loc);
+                    break;
+                }
+                case OpCode.GET_UPVALUE: {
+                    const idx = readU16();
+                    const uv = frame.closure.upvalues[idx];
+                    pushOrAutoInvoke(uv.locals[uv.slot], loc);
+                    break;
+                }
+                case OpCode.SET_UPVALUE: {
+                    const idx = readU16();
+                    const uv = frame.closure.upvalues[idx];
+                    uv.locals[uv.slot] = this.peek(0, loc);
                     break;
                 }
                 case OpCode.DEFINE_GLOBAL: {
@@ -187,7 +220,7 @@ export class VM {
                     if (val === undefined) {
                         throw new RuntimeError(`Undefined global '${name}'.`, loc);
                     }
-                    this.stack.push(val);
+                    pushOrAutoInvoke(val, loc);
                     break;
                 }
                 case OpCode.SET_GLOBAL: {
@@ -204,14 +237,14 @@ export class VM {
                 }
                 case OpCode.JUMP: {
                     const dist = readU16();
-                    ip += dist;
+                    frame.ip += dist;
                     break;
                 }
                 case OpCode.JUMP_IF_FALSE: {
                     const dist = readU16();
                     const cond = this.pop(loc);
                     if (cond.kind === "Boolean" && !cond.value) {
-                        ip += dist;
+                        frame.ip += dist;
                     }
                     break;
                 }
@@ -219,13 +252,13 @@ export class VM {
                     const dist = readU16();
                     const cond = this.pop(loc);
                     if (cond.kind === "Boolean" && cond.value) {
-                        ip += dist;
+                        frame.ip += dist;
                     }
                     break;
                 }
                 case OpCode.LOOP: {
                     const dist = readU16();
-                    ip -= dist;
+                    frame.ip -= dist;
                     break;
                 }
                 case OpCode.ADD:
@@ -305,12 +338,27 @@ export class VM {
                     this.stack.push(this.getBuiltinProp(obj, prop, loc));
                     break;
                 }
+                case OpCode.CLOSURE: {
+                    const fnConst = chunk.constants[readU16()];
+                    if (!fnConst || fnConst.kind !== "Function") {
+                        throw new RuntimeError("Corrupt bytecode: expected Function prototype.", loc);
+                    }
+                    const upvalues = fnConst.proto.upvalues.map((desc) => desc.isLocal
+                        ? { locals: frame.locals, slot: desc.index }
+                        : frame.closure.upvalues[desc.index]);
+                    this.stack.push({ kind: "Function", proto: fnConst.proto, upvalues });
+                    break;
+                }
                 case OpCode.CALL: {
                     const argc = readU8();
                     const args = this.stack.splice(this.stack.length - argc, argc);
                     const callee = this.pop(loc);
                     if (callee.kind === "NativeFunc") {
                         this.stack.push(callee.fn(args));
+                    }
+                    else if (callee.kind === "Function") {
+                        this.pushCallFrame(callee, args, loc);
+                        syncFrame();
                     }
                     else {
                         throw new RuntimeError(`Slice 1: cannot call '${callee.kind}' yet.`, loc);
@@ -322,8 +370,17 @@ export class VM {
                     this.loadBuiltinModule(modName, loc);
                     break;
                 }
-                case OpCode.RETURN:
-                    return this.stack.pop() ?? V.void;
+                case OpCode.RETURN: {
+                    const result = this.stack.pop() ?? V.void;
+                    const finished = this.frames.pop();
+                    this.stack.length = finished.stackBase;
+                    if (this.frames.length === 0) {
+                        return result;
+                    }
+                    this.stack.push(result);
+                    syncFrame();
+                    break;
+                }
                 default:
                     throw new RuntimeError(`Opcode '${OpCode[op] ?? op}' not implemented yet.`, loc);
             }
@@ -341,6 +398,21 @@ export class VM {
         if (idx < 0)
             throw new RuntimeError("VM stack underflow.", loc);
         return this.stack[idx];
+    }
+    pushCallFrame(fn, args, loc) {
+        if (this.frames.length >= this.maxCallDepth) {
+            throw new RuntimeError(`Stack overflow: maximum call depth (${this.maxCallDepth}) exceeded.`, loc);
+        }
+        const locals = new Array(fn.proto.localCount).fill(V.void);
+        for (let i = 0; i < args.length; i++) {
+            locals[i] = args[i];
+        }
+        this.frames.push({
+            closure: fn,
+            locals,
+            stackBase: this.stack.length,
+            ip: 0,
+        });
     }
     loadBuiltinModule(name, loc) {
         if (name === "io") {
@@ -573,6 +645,9 @@ export class VM {
             }
             else if (a.kind === "Boolean" && b.kind === "Boolean") {
                 equal = a.value === b.value;
+            }
+            else if (a.kind === "Function" && b.kind === "Function") {
+                equal = a === b;
             }
             return op === OpCode.EQ ? equal : !equal;
         }

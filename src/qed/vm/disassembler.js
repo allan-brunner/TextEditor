@@ -87,3 +87,16 @@ export function disassembleChunk(chunk, name = "<script>") {
     }
     return lines.join("\n");
 }
+export function disassembleProgram(proto) {
+    const sections = [];
+    const visit = (p) => {
+        sections.push(disassembleChunk(p.chunk, p.name));
+        for (const c of p.chunk.constants) {
+            if (c.kind === "Function") {
+                visit(c.proto);
+            }
+        }
+    };
+    visit(proto);
+    return sections.join("\n\n");
+}
