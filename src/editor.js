@@ -7,365 +7,397 @@ import { saveDocument, deleteDocument } from "./storage.js";
 import { analyze } from "./qed/core/analyzer.js";
 import { tokenize } from "./qed/core/lexer.js";
 import { Parser } from "./qed/core/parser.js";
+import { Compiler } from "./qed/compiler/compiler.js";
+import { VM, RuntimeError } from "./qed/vm/vm.js";
 
 export class Editor {
-    constructor(canvas) {
-        this.canvas = canvas;
-        this.renderer = new Renderer(canvas);
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.renderer = new Renderer(canvas);
 
-        this.documents = new Map();
-        this.activeDoc = null;
+    this.documents = new Map();
+    this.activeDoc = null;
 
-        // Tab renaming state
-        this.renamingTabId = null;
-        this.renameDoc = null;
+    // Tab renaming state
+    this.renamingTabId = null;
+    this.renameDoc = null;
 
-        this.caretVisible = true;
-        this.skipCaretChange = false;
-        this.saveTimer = null;
-        this.mousePos = null;
+    this.caretVisible = true;
+    this.skipCaretChange = false;
+    this.saveTimer = null;
+    this.mousePos = null;
 
-        // Console state
-        this.consoleOpen = false;
-        this.consoleLogs = [
-            { type: "info", text: "IDE Console ready. Press Ctrl+J or click '>_ Console' to toggle." }
-        ];
-        this.consoleScrollY = 0;
+    // Console state
+    this.consoleOpen = false;
+    this.consoleLogs = [
+      {
+        type: "info",
+        text: "IDE Console ready. Press Ctrl+J or click '>_ Console' to toggle.",
+      },
+    ];
+    this.consoleScrollY = 0;
 
-        this.openDocument("welcome.txt");
+    this.openDocument("welcome.txt");
 
-        this.input = new InputController(this, canvas);
+    this.input = new InputController(this, canvas);
 
-        this.diagnostics = [];
-        this.analysisTimer = null;
+    this.diagnostics = [];
+    this.analysisTimer = null;
+  }
+
+  openDocument(id, initialText = null) {
+    let doc = this.documents.get(id);
+    if (!doc) {
+      doc = new TextDocument(id, initialText);
+      this.documents.set(id, doc);
+    } else if (initialText !== null) {
+      doc.setText(initialText);
+    }
+    this.switchDocument(id);
+    return doc;
+  }
+
+  switchDocument(id) {
+    const doc = this.documents.get(id);
+    if (!doc) return;
+    if (this.renamingTabId && this.renamingTabId !== id) {
+      this.finishRenameTab(true);
+    }
+    this.activeDoc = doc;
+    this.syncMetadataAndStates(0);
+    this.analyzeActiveDocument();
+    this.render();
+  }
+
+  createNewTab() {
+    if (this.renamingTabId) this.finishRenameTab(true);
+    let index = 1;
+    while (this.documents.has(`script_${index}.qed`)) {
+      index++;
+    }
+    const id = `script_${index}.qed`;
+    const starter = `// ${id}\n\n`;
+    this.openDocument(id, starter);
+    this.scheduleSave();
+  }
+
+  get targetDoc() {
+    return this.renamingTabId ? this.renameDoc : this.activeDoc;
+  }
+
+  createModuleLoader() {
+    return (importPath) => {
+      const doc =
+        this.documents.get(importPath) ??
+        this.documents.get(`${importPath}.qed`);
+      if (!doc) return undefined;
+      return new Parser(tokenize(doc.getText())).parseProgram();
+    };
+  }
+
+  startRenameTab(id) {
+    if (!this.documents.has(id)) return;
+    this.switchDocument(id);
+    this.renamingTabId = id;
+    this.renameDoc = new TextDocument("__rename__", id);
+
+    const dotIdx = id.lastIndexOf(".");
+    const endCol = dotIdx > 0 ? dotIdx : id.length;
+    this.renameDoc.selection = {
+      start: { line: 0, col: 0 },
+      end: { line: 0, col: endCol },
+    };
+    this.renameDoc.inSelection = endCol > 0;
+    this.renameDoc.setCursor(0, endCol);
+
+    this.resetCaretBlink();
+    this.render();
+  }
+
+  async finishRenameTab(commit = true) {
+    if (!this.renamingTabId) return;
+    const oldId = this.renamingTabId;
+    const newId = this.renameDoc ? this.renameDoc.lineAt(0).content.trim() : "";
+
+    this.renamingTabId = null;
+    this.renameDoc = null;
+
+    if (!commit || !newId || newId === oldId || this.documents.has(newId)) {
+      this.render();
+      return;
     }
 
-    openDocument(id, initialText = null) {
-        let doc = this.documents.get(id);
-        if (!doc) {
-            doc = new TextDocument(id, initialText);
-            this.documents.set(id, doc);
-        } else if (initialText !== null) {
-            doc.setText(initialText);
-        }
-        this.switchDocument(id);
-        return doc;
+    const updatedMap = new Map();
+    for (const [key, doc] of this.documents) {
+      if (key === oldId) {
+        doc.id = newId;
+        updatedMap.set(newId, doc);
+      } else {
+        updatedMap.set(key, doc);
+      }
+    }
+    this.documents = updatedMap;
+
+    this.syncMetadataAndStates(0);
+    this.analyzeActiveDocument();
+    this.render();
+
+    await deleteDocument(oldId);
+    this.scheduleSave();
+  }
+
+  analyzeActiveDocument() {
+    if (!this.activeDoc || this.currentLang !== "QED") {
+      this.diagnostics = [];
+      return null;
+    }
+    const result = analyze(this.activeDoc.getText(), {
+      file: this.activeDoc.id,
+      moduleLoader: this.createModuleLoader(),
+    });
+    this.diagnostics = result.diagnostics;
+    return result;
+  }
+
+  async closeDocument(id) {
+    if (this.renamingTabId === id) {
+      this.renamingTabId = null;
+      this.renameDoc = null;
+    }
+    if (this.documents.size <= 1 || !this.documents.has(id)) return;
+    this.documents.delete(id);
+    await deleteDocument(id);
+
+    if (this.activeDoc.id === id) {
+      const firstRemainingId = this.documents.keys().next().value;
+      this.switchDocument(firstRemainingId);
+    } else {
+      this.analyzeActiveDocument();
+      this.render();
+    }
+  }
+
+  syncMetadataAndStates(startLine = 0) {
+    const { lang, theme } = this.activeDoc.getMetadata();
+    if (this.currentLang !== lang || this.highlighter?.doc !== this.activeDoc) {
+      this.currentLang = lang;
+      this.highlighter = initHighlighter(lang, this.activeDoc);
+      startLine = 0;
+    }
+    this.theme = Theme.get(theme);
+    this.highlighter.updateStates(startLine);
+  }
+
+  onDocumentChanged(startLine = 0) {
+    this.syncMetadataAndStates(startLine);
+    this.scheduleSave();
+    this.scheduleAnalysis();
+  }
+
+  scheduleSave() {
+    const docToSave = this.activeDoc;
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(async () => {
+      this.saveTimer = null;
+      await saveDocument({
+        id: docToSave.id,
+        text: docToSave.getText(),
+        updatedAt: Date.now(),
+      });
+    }, 300);
+  }
+
+  scheduleAnalysis() {
+    if (this.analysisTimer) clearTimeout(this.analysisTimer);
+    if (this.currentLang !== "QED") {
+      this.diagnostics = [];
+      return;
+    }
+    this.analysisTimer = setTimeout(() => {
+      this.analysisTimer = null;
+      this.analyzeActiveDocument();
+      this.render();
+    }, 150);
+  }
+
+  toggleConsole(forceState = null) {
+    this.consoleOpen = forceState !== null ? forceState : !this.consoleOpen;
+    this.renderer.ensureVisibleCursor(this.activeDoc, this.consoleOpen);
+    this.render();
+  }
+
+  clearConsole() {
+    this.consoleLogs = [];
+    this.consoleScrollY = 0;
+    this.render();
+  }
+
+  logToConsole(text, type = "info", meta = null) {
+    const lines = String(text).split("\n");
+    for (const line of lines) {
+      this.consoleLogs.push(
+        meta ? { type, text: line, ...meta } : { type, text: line },
+      );
+    }
+    const lineH = this.renderer.consoleLineHeight;
+    const visibleH =
+      this.renderer.consoleHeight - this.renderer.consoleHeaderHeight - 16;
+    this.consoleScrollY = Math.max(
+      0,
+      this.consoleLogs.length * lineH - visibleH,
+    );
+    this.render();
+  }
+
+  jumpToLocation(file, line, column) {
+    if (file && this.documents.has(file) && this.activeDoc?.id !== file) {
+      this.switchDocument(file);
+    }
+    const doc = this.activeDoc;
+    if (!doc) return;
+    doc.inSelection = false;
+    doc.setCursor(Math.max(0, line - 1), Math.max(0, column - 1));
+    this.resetCaretBlink();
+    this.renderer.ensureVisibleCursor(doc, this.consoleOpen);
+    this.render();
+  }
+
+  runActiveDocument() {
+    this.toggleConsole(true);
+    const file = this.activeDoc.id;
+    const lang = this.currentLang || "TXT";
+    const time = new Date().toLocaleTimeString();
+
+    this.logToConsole(`[${time}] Running "${file}"...`, "info");
+
+    if (lang !== "QED") {
+      this.logToConsole(
+        `Error: Language "${lang}" is not supported by the interpreter yet.`,
+        "error",
+      );
+      return;
     }
 
-    switchDocument(id) {
-        const doc = this.documents.get(id);
-        if (!doc) return;
-        if (this.renamingTabId && this.renamingTabId !== id) {
-            this.finishRenameTab(true);
-        }
-        this.activeDoc = doc;
-        this.syncMetadataAndStates(0);
-        this.analyzeActiveDocument();
-        this.render();
-    }
+    const result = this.analyzeActiveDocument();
+    this.render();
 
-    createNewTab() {
-        if (this.renamingTabId) this.finishRenameTab(true);
-        let index = 1;
-        while (this.documents.has(`script_${index}.qed`)) {
-            index++;
-        }
-        const id = `script_${index}.qed`;
-        const starter = `// ${id}\n\n`;
-        this.openDocument(id, starter);
-        this.scheduleSave();
-    }
-
-    get targetDoc() {
-        return this.renamingTabId ? this.renameDoc : this.activeDoc;
-    }
-
-    createModuleLoader() {
-        return (importPath) => {
-            const doc =
-                this.documents.get(importPath) ??
-                this.documents.get(`${importPath}.qed`);
-            if (!doc) return undefined;
-            return new Parser(tokenize(doc.getText())).parseProgram();
-        };
-    }
-
-    startRenameTab(id) {
-        if (!this.documents.has(id)) return;
-        this.switchDocument(id);
-        this.renamingTabId = id;
-        this.renameDoc = new TextDocument("__rename__", id);
-
-        const dotIdx = id.lastIndexOf(".");
-        const endCol = dotIdx > 0 ? dotIdx : id.length;
-        this.renameDoc.selection = {
-            start: { line: 0, col: 0 },
-            end: { line: 0, col: endCol }
-        };
-        this.renameDoc.inSelection = endCol > 0;
-        this.renameDoc.setCursor(0, endCol);
-
-        this.resetCaretBlink();
-        this.render();
-    }
-
-    async finishRenameTab(commit = true) {
-        if (!this.renamingTabId) return;
-        const oldId = this.renamingTabId;
-        const newId = this.renameDoc ? this.renameDoc.lineAt(0).content.trim() : "";
-
-        this.renamingTabId = null;
-        this.renameDoc = null;
-
-        if (!commit || !newId || newId === oldId || this.documents.has(newId)) {
-            this.render();
-            return;
-        }
-
-        const updatedMap = new Map();
-        for (const [key, doc] of this.documents) {
-            if (key === oldId) {
-                doc.id = newId;
-                updatedMap.set(newId, doc);
-            } else {
-                updatedMap.set(key, doc);
-            }
-        }
-        this.documents = updatedMap;
-
-        this.syncMetadataAndStates(0);
-        this.analyzeActiveDocument();
-        this.render();
-
-        await deleteDocument(oldId);
-        this.scheduleSave();
-    }
-
-    analyzeActiveDocument() {
-        if (!this.activeDoc || this.currentLang !== "QED") {
-            this.diagnostics = [];
-            return null;
-        }
-        const result = analyze(this.activeDoc.getText(), {
-            file: this.activeDoc.id,
-            moduleLoader: this.createModuleLoader(),
-        });
-        this.diagnostics = result.diagnostics;
-        return result;
-    }
-
-    async closeDocument(id) {
-        if (this.renamingTabId === id) {
-            this.renamingTabId = null;
-            this.renameDoc = null;
-        }
-        if (this.documents.size <= 1 || !this.documents.has(id)) return;
-        this.documents.delete(id);
-        await deleteDocument(id);
-
-        if (this.activeDoc.id === id) {
-            const firstRemainingId = this.documents.keys().next().value;
-            this.switchDocument(firstRemainingId);
-        } else {
-            this.analyzeActiveDocument();
-            this.render();
-        }
-    }
-
-    syncMetadataAndStates(startLine = 0) {
-        const { lang, theme } = this.activeDoc.getMetadata();
-        if (this.currentLang !== lang || this.highlighter?.doc !== this.activeDoc) {
-            this.currentLang = lang;
-            this.highlighter = initHighlighter(lang, this.activeDoc);
-            startLine = 0;
-        }
-        this.theme = Theme.get(theme);
-        this.highlighter.updateStates(startLine);
-    }
-
-    onDocumentChanged(startLine = 0) {
-        this.syncMetadataAndStates(startLine);
-        this.scheduleSave();
-        this.scheduleAnalysis();
-    }
-
-    scheduleSave() {
-        const docToSave = this.activeDoc;
-        if (this.saveTimer) clearTimeout(this.saveTimer);
-        this.saveTimer = setTimeout(async () => {
-            this.saveTimer = null;
-            await saveDocument({
-                id: docToSave.id,
-                text: docToSave.getText(),
-                updatedAt: Date.now()
-            });
-        }, 300);
-    }
-
-    scheduleAnalysis() {
-        if (this.analysisTimer) clearTimeout(this.analysisTimer);
-        if (this.currentLang !== "QED") {
-            this.diagnostics = [];
-            return;
-        }
-        this.analysisTimer = setTimeout(() => {
-            this.analysisTimer = null;
-            this.analyzeActiveDocument();
-            this.render();
-        }, 150);
-    }
-
-    toggleConsole(forceState = null) {
-        this.consoleOpen = forceState !== null ? forceState : !this.consoleOpen;
-        this.renderer.ensureVisibleCursor(this.activeDoc, this.consoleOpen);
-        this.render();
-    }
-
-    clearConsole() {
-        this.consoleLogs = [];
-        this.consoleScrollY = 0;
-        this.render();
-    }
-
-    logToConsole(text, type = "info", meta = null) {
-        const lines = String(text).split("\n");
-        for (const line of lines) {
-            this.consoleLogs.push(meta ? { type, text: line, ...meta } : { type, text: line });
-        }
-        const lineH = this.renderer.consoleLineHeight;
-        const visibleH = this.renderer.consoleHeight - this.renderer.consoleHeaderHeight - 16;
-        this.consoleScrollY = Math.max(0, this.consoleLogs.length * lineH - visibleH);
-        this.render();
-    }
-
-    jumpToLocation(file, line, column) {
-        if (file && this.documents.has(file) && this.activeDoc?.id !== file) {
-            this.switchDocument(file);
-        }
-        const doc = this.activeDoc;
-        if (!doc) return;
-        doc.inSelection = false;
-        doc.setCursor(Math.max(0, line - 1), Math.max(0, column - 1));
-        this.resetCaretBlink();
-        this.renderer.ensureVisibleCursor(doc, this.consoleOpen);
-        this.render();
-    }
-
-    runActiveDocument() {
-        this.toggleConsole(true);
-        const file = this.activeDoc.id;
-        const lang = this.currentLang || "TXT";
-        const time = new Date().toLocaleTimeString();
-
-        this.logToConsole(`[${time}] Running "${file}"...`, "info");
-
-        if (lang !== "QED") {
-            this.logToConsole(
-                `Error: Language "${lang}" is not supported by the interpreter yet.`,
-                "error"
-            );
-            return;
-        }
-
-        const result = this.analyzeActiveDocument();
-        this.render();
-
-        if (!result.ok) {
-            for (const d of result.diagnostics) {
-                const targetFile = d.file ?? file;
-                this.logToConsole(
-                    `[${d.phase}] ${targetFile}:${d.line}:${d.column} — ${d.message}`,
-                    "error",
-                    { file: targetFile, line: d.line, column: d.column }
-                );
-            }
-            return;
-        }
-
-        this.logToConsole("Analysis passed (0 errors). Ready for VM execution.", "success");
-    }
-
-    copy(e) {
-        const doc = this.targetDoc;
-        const text = doc.getSelectionText();
-        if (!text) return;
-        e.preventDefault();
-        e.clipboardData.setData("text/plain", text);
-    }
-
-    cut(e) {
-        const doc = this.targetDoc;
-        if (!doc.inSelection) return;
-        this.copy(e);
-        const startLine = doc.getOrderedSelection().start.line;
-        doc.history.record(doc.getStateSnapshot(), false);
-        if (doc.deleteSelection()) {
-            this.resetCaretBlink();
-            if (!this.renamingTabId) {
-                this.onDocumentChanged(startLine);
-                this.renderer.ensureVisibleCursor(doc);
-            }
-            this.render();
-        }
-    }
-
-    paste(e) {
-        const rawText = e.clipboardData?.getData("text/plain");
-        if (!rawText) return;
-        e.preventDefault();
-
-        const doc = this.targetDoc;
-        const text = this.renamingTabId ? rawText.replace(/[\r\n]/g, "") : rawText;
-
-        const startLine = doc.inSelection
-            ? doc.getOrderedSelection().start.line
-            : doc.cursor.line;
-        doc.insertText(text);
-        this.resetCaretBlink();
-
-        if (!this.renamingTabId) {
-            this.onDocumentChanged(startLine);
-            this.renderer.ensureVisibleCursor(doc);
-        }
-        this.render();
-    }
-
-    setDpr(dpr) {
-        this.renderer.setDpr(dpr);
-    }
-
-    resetCaretBlink() {
-        this.caretVisible = true;
-        this.skipCaretChange = true;
-    }
-
-    toggleCaret() {
-        if (!this.skipCaretChange) {
-            this.caretVisible = !this.caretVisible;
-        } else {
-            this.skipCaretChange = false;
-        }
-        this.render();
-    }
-
-    render() {
-        if (!this.activeDoc) return;
-        this.renderer.render(
-            this.activeDoc,
-            this.documents,
-            this.highlighter,
-            this.theme,
-            this.caretVisible,
-            this.mousePos,
-            {
-                renamingTabId: this.renamingTabId,
-                renameDoc: this.renameDoc,
-                consoleOpen: this.consoleOpen,
-                consoleLogs: this.consoleLogs,
-                consoleScrollY: this.consoleScrollY,
-                resizingConsole: Boolean(this.input?.resizingConsole),
-                diagnostics: this.diagnostics
-            }
+    if (!result.ok) {
+      for (const d of result.diagnostics) {
+        const targetFile = d.file ?? file;
+        this.logToConsole(
+          `[${d.phase}] ${targetFile}:${d.line}:${d.column} — ${d.message}`,
+          "error",
+          { file: targetFile, line: d.line, column: d.column },
         );
+      }
+      return;
     }
+
+    try {
+      const proto = new Compiler().compileProgram(result.ast);
+      const vm = new VM({
+        stdout: (line) => this.logToConsole(line, "info"),
+        maxSteps: 500_000,
+      });
+      vm.run(proto);
+      this.logToConsole("Execution finished (0 errors).", "success");
+    } catch (err) {
+      if (err instanceof RuntimeError) {
+        const d = err.toDiagnostic(file);
+        this.diagnostics = [d];
+        this.logToConsole(
+          `[runtime] ${file}:${d.line}:${d.column} — ${d.message}`,
+          "error",
+          { file, line: d.line, column: d.column },
+        );
+        this.render();
+      } else {
+        this.logToConsole(`Internal VM error: ${err.message}`, "error");
+      }
+    }
+  }
+
+  copy(e) {
+    const doc = this.targetDoc;
+    const text = doc.getSelectionText();
+    if (!text) return;
+    e.preventDefault();
+    e.clipboardData.setData("text/plain", text);
+  }
+
+  cut(e) {
+    const doc = this.targetDoc;
+    if (!doc.inSelection) return;
+    this.copy(e);
+    const startLine = doc.getOrderedSelection().start.line;
+    doc.history.record(doc.getStateSnapshot(), false);
+    if (doc.deleteSelection()) {
+      this.resetCaretBlink();
+      if (!this.renamingTabId) {
+        this.onDocumentChanged(startLine);
+        this.renderer.ensureVisibleCursor(doc);
+      }
+      this.render();
+    }
+  }
+
+  paste(e) {
+    const rawText = e.clipboardData?.getData("text/plain");
+    if (!rawText) return;
+    e.preventDefault();
+
+    const doc = this.targetDoc;
+    const text = this.renamingTabId ? rawText.replace(/[\r\n]/g, "") : rawText;
+
+    const startLine = doc.inSelection
+      ? doc.getOrderedSelection().start.line
+      : doc.cursor.line;
+    doc.insertText(text);
+    this.resetCaretBlink();
+
+    if (!this.renamingTabId) {
+      this.onDocumentChanged(startLine);
+      this.renderer.ensureVisibleCursor(doc);
+    }
+    this.render();
+  }
+
+  setDpr(dpr) {
+    this.renderer.setDpr(dpr);
+  }
+
+  resetCaretBlink() {
+    this.caretVisible = true;
+    this.skipCaretChange = true;
+  }
+
+  toggleCaret() {
+    if (!this.skipCaretChange) {
+      this.caretVisible = !this.caretVisible;
+    } else {
+      this.skipCaretChange = false;
+    }
+    this.render();
+  }
+
+  render() {
+    if (!this.activeDoc) return;
+    this.renderer.render(
+      this.activeDoc,
+      this.documents,
+      this.highlighter,
+      this.theme,
+      this.caretVisible,
+      this.mousePos,
+      {
+        renamingTabId: this.renamingTabId,
+        renameDoc: this.renameDoc,
+        consoleOpen: this.consoleOpen,
+        consoleLogs: this.consoleLogs,
+        consoleScrollY: this.consoleScrollY,
+        resizingConsole: Boolean(this.input?.resizingConsole),
+        diagnostics: this.diagnostics,
+      },
+    );
+  }
 }

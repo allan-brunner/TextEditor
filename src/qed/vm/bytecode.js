@@ -1,0 +1,251 @@
+export const NO_LOC = { line: 1, column: 1 };
+export var NumericTag;
+(function (NumericTag) {
+    NumericTag[NumericTag["Int"] = 0] = "Int";
+    NumericTag[NumericTag["BigInt"] = 1] = "BigInt";
+    NumericTag[NumericTag["Float"] = 2] = "Float";
+    NumericTag[NumericTag["Double"] = 3] = "Double";
+    NumericTag[NumericTag["Complex"] = 4] = "Complex";
+})(NumericTag || (NumericTag = {}));
+export var OpCode;
+(function (OpCode) {
+    // Constants and stack
+    OpCode[OpCode["CONST"] = 0] = "CONST";
+    OpCode[OpCode["NONE"] = 1] = "NONE";
+    OpCode[OpCode["VOID"] = 2] = "VOID";
+    OpCode[OpCode["TRUE"] = 3] = "TRUE";
+    OpCode[OpCode["FALSE"] = 4] = "FALSE";
+    OpCode[OpCode["POP"] = 5] = "POP";
+    OpCode[OpCode["DUP"] = 6] = "DUP";
+    // Variabls and scopes
+    OpCode[OpCode["GET_LOCAL"] = 7] = "GET_LOCAL";
+    OpCode[OpCode["SET_LOCAL"] = 8] = "SET_LOCAL";
+    OpCode[OpCode["GET_GLOBAL"] = 9] = "GET_GLOBAL";
+    OpCode[OpCode["SET_GLOBAL"] = 10] = "SET_GLOBAL";
+    OpCode[OpCode["DEFINE_GLOBAL"] = 11] = "DEFINE_GLOBAL";
+    OpCode[OpCode["GET_UPVALUE"] = 12] = "GET_UPVALUE";
+    OpCode[OpCode["SET_UPVALUE"] = 13] = "SET_UPVALUE";
+    OpCode[OpCode["CLOSE_UPVALUE"] = 14] = "CLOSE_UPVALUE";
+    // Arithmetic, linear algebra and bitwise
+    OpCode[OpCode["ADD"] = 15] = "ADD";
+    OpCode[OpCode["SUB"] = 16] = "SUB";
+    OpCode[OpCode["MUL"] = 17] = "MUL";
+    OpCode[OpCode["DIV"] = 18] = "DIV";
+    OpCode[OpCode["INT_DIV"] = 19] = "INT_DIV";
+    OpCode[OpCode["MOD"] = 20] = "MOD";
+    OpCode[OpCode["POW"] = 21] = "POW";
+    OpCode[OpCode["CROSS"] = 22] = "CROSS";
+    OpCode[OpCode["FACTORIAL"] = 23] = "FACTORIAL";
+    OpCode[OpCode["NEG"] = 24] = "NEG";
+    OpCode[OpCode["POS"] = 25] = "POS";
+    OpCode[OpCode["NOT"] = 26] = "NOT";
+    OpCode[OpCode["BIT_NOT"] = 27] = "BIT_NOT";
+    OpCode[OpCode["BIT_AND"] = 28] = "BIT_AND";
+    OpCode[OpCode["BIT_OR"] = 29] = "BIT_OR";
+    OpCode[OpCode["BIT_XOR"] = 30] = "BIT_XOR";
+    OpCode[OpCode["SHL"] = 31] = "SHL";
+    OpCode[OpCode["SHR"] = 32] = "SHR";
+    // Comparisons and sets
+    OpCode[OpCode["EQ"] = 33] = "EQ";
+    OpCode[OpCode["NEQ"] = 34] = "NEQ";
+    OpCode[OpCode["APPROX_EQ"] = 35] = "APPROX_EQ";
+    OpCode[OpCode["LT"] = 36] = "LT";
+    OpCode[OpCode["LE"] = 37] = "LE";
+    OpCode[OpCode["GT"] = 38] = "GT";
+    OpCode[OpCode["GE"] = 39] = "GE";
+    OpCode[OpCode["IN"] = 40] = "IN";
+    OpCode[OpCode["UNION"] = 41] = "UNION";
+    OpCode[OpCode["INTER"] = 42] = "INTER";
+    OpCode[OpCode["SET_DIFF"] = 43] = "SET_DIFF";
+    // Numeric coercion
+    OpCode[OpCode["CAST_NUM"] = 44] = "CAST_NUM";
+    // Control flow
+    OpCode[OpCode["JUMP"] = 45] = "JUMP";
+    OpCode[OpCode["JUMP_IF_FALSE"] = 46] = "JUMP_IF_FALSE";
+    OpCode[OpCode["JUMP_IF_TRUE"] = 47] = "JUMP_IF_TRUE";
+    OpCode[OpCode["LOOP"] = 48] = "LOOP";
+    // Collections, vectors and matrices
+    OpCode[OpCode["BUILD_LIST"] = 49] = "BUILD_LIST";
+    OpCode[OpCode["BUILD_RANGE"] = 50] = "BUILD_RANGE";
+    OpCode[OpCode["BUILD_SET"] = 51] = "BUILD_SET";
+    OpCode[OpCode["BUILD_MAP"] = 52] = "BUILD_MAP";
+    OpCode[OpCode["BUILD_VEC"] = 53] = "BUILD_VEC";
+    OpCode[OpCode["BUILD_MAT"] = 54] = "BUILD_MAT";
+    OpCode[OpCode["INDEX_GET"] = 55] = "INDEX_GET";
+    OpCode[OpCode["INDEX_SET"] = 56] = "INDEX_SET";
+    OpCode[OpCode["SLICE"] = 57] = "SLICE";
+    OpCode[OpCode["ITER_INIT"] = 58] = "ITER_INIT";
+    OpCode[OpCode["ITER_NEXT"] = 59] = "ITER_NEXT";
+    // Functions and classes
+    OpCode[OpCode["CLOSURE"] = 60] = "CLOSURE";
+    OpCode[OpCode["CALL"] = 61] = "CALL";
+    OpCode[OpCode["RETURN"] = 62] = "RETURN";
+    OpCode[OpCode["CLASS"] = 63] = "CLASS";
+    OpCode[OpCode["INHERIT"] = 64] = "INHERIT";
+    OpCode[OpCode["METHOD"] = 65] = "METHOD";
+    OpCode[OpCode["FIELD_INIT"] = 66] = "FIELD_INIT";
+    OpCode[OpCode["GET_PROP"] = 67] = "GET_PROP";
+    OpCode[OpCode["SET_PROP"] = 68] = "SET_PROP";
+    OpCode[OpCode["INVOKE"] = 69] = "INVOKE";
+    OpCode[OpCode["IMPORT_BUILTIN"] = 70] = "IMPORT_BUILTIN";
+})(OpCode || (OpCode = {}));
+export const OPCODE_INFO = {
+    [OpCode.CONST]: { name: "CONST", operands: "const16" },
+    [OpCode.NONE]: { name: "NONE", operands: "none" },
+    [OpCode.VOID]: { name: "VOID", operands: "none" },
+    [OpCode.TRUE]: { name: "TRUE", operands: "none" },
+    [OpCode.FALSE]: { name: "FALSE", operands: "none" },
+    [OpCode.POP]: { name: "POP", operands: "none" },
+    [OpCode.DUP]: { name: "DUP", operands: "none" },
+    [OpCode.GET_LOCAL]: { name: "GET_LOCAL", operands: "u16" },
+    [OpCode.SET_LOCAL]: { name: "SET_LOCAL", operands: "u16" },
+    [OpCode.GET_GLOBAL]: { name: "GET_GLOBAL", operands: "const16" },
+    [OpCode.SET_GLOBAL]: { name: "SET_GLOBAL", operands: "const16" },
+    [OpCode.DEFINE_GLOBAL]: { name: "DEFINE_GLOBAL", operands: "const16" },
+    [OpCode.GET_UPVALUE]: { name: "GET_UPVALUE", operands: "u16" },
+    [OpCode.SET_UPVALUE]: { name: "SET_UPVALUE", operands: "u16" },
+    [OpCode.CLOSE_UPVALUE]: { name: "CLOSE_UPVALUE", operands: "none" },
+    [OpCode.ADD]: { name: "ADD", operands: "none" },
+    [OpCode.SUB]: { name: "SUB", operands: "none" },
+    [OpCode.MUL]: { name: "MUL", operands: "none" },
+    [OpCode.DIV]: { name: "DIV", operands: "none" },
+    [OpCode.INT_DIV]: { name: "INT_DIV", operands: "none" },
+    [OpCode.MOD]: { name: "MOD", operands: "none" },
+    [OpCode.POW]: { name: "POW", operands: "none" },
+    [OpCode.CROSS]: { name: "CROSS", operands: "none" },
+    [OpCode.FACTORIAL]: { name: "FACTORIAL", operands: "none" },
+    [OpCode.NEG]: { name: "NEG", operands: "none" },
+    [OpCode.POS]: { name: "POS", operands: "none" },
+    [OpCode.NOT]: { name: "NOT", operands: "none" },
+    [OpCode.BIT_NOT]: { name: "BIT_NOT", operands: "none" },
+    [OpCode.BIT_AND]: { name: "BIT_AND", operands: "none" },
+    [OpCode.BIT_OR]: { name: "BIT_OR", operands: "none" },
+    [OpCode.BIT_XOR]: { name: "BIT_XOR", operands: "none" },
+    [OpCode.SHL]: { name: "SHL", operands: "none" },
+    [OpCode.SHR]: { name: "SHR", operands: "none" },
+    [OpCode.EQ]: { name: "EQ", operands: "none" },
+    [OpCode.NEQ]: { name: "NEQ", operands: "none" },
+    [OpCode.APPROX_EQ]: { name: "APPROX_EQ", operands: "none" },
+    [OpCode.LT]: { name: "LT", operands: "none" },
+    [OpCode.LE]: { name: "LE", operands: "none" },
+    [OpCode.GT]: { name: "GT", operands: "none" },
+    [OpCode.GE]: { name: "GE", operands: "none" },
+    [OpCode.IN]: { name: "IN", operands: "none" },
+    [OpCode.UNION]: { name: "UNION", operands: "none" },
+    [OpCode.INTER]: { name: "INTER", operands: "none" },
+    [OpCode.SET_DIFF]: { name: "SET_DIFF", operands: "none" },
+    [OpCode.CAST_NUM]: { name: "CAST_NUM", operands: "u8" },
+    [OpCode.JUMP]: { name: "JUMP", operands: "jump16" },
+    [OpCode.JUMP_IF_FALSE]: { name: "JUMP_IF_FALSE", operands: "jump16" },
+    [OpCode.JUMP_IF_TRUE]: { name: "JUMP_IF_TRUE", operands: "jump16" },
+    [OpCode.LOOP]: { name: "LOOP", operands: "loop16" },
+    [OpCode.BUILD_LIST]: { name: "BUILD_LIST", operands: "u16" },
+    [OpCode.BUILD_RANGE]: { name: "BUILD_RANGE", operands: "u8" },
+    [OpCode.BUILD_SET]: { name: "BUILD_SET", operands: "u16" },
+    [OpCode.BUILD_MAP]: { name: "BUILD_MAP", operands: "u16" },
+    [OpCode.BUILD_VEC]: { name: "BUILD_VEC", operands: "u16" },
+    [OpCode.BUILD_MAT]: { name: "BUILD_MAT", operands: "u16_u16" },
+    [OpCode.INDEX_GET]: { name: "INDEX_GET", operands: "u8" },
+    [OpCode.INDEX_SET]: { name: "INDEX_SET", operands: "u8" },
+    [OpCode.SLICE]: { name: "SLICE", operands: "u8" },
+    [OpCode.ITER_INIT]: { name: "ITER_INIT", operands: "none" },
+    [OpCode.ITER_NEXT]: { name: "ITER_NEXT", operands: "jump16" },
+    [OpCode.CLOSURE]: { name: "CLOSURE", operands: "const16" },
+    [OpCode.CALL]: { name: "CALL", operands: "u8" },
+    [OpCode.RETURN]: { name: "RETURN", operands: "none" },
+    [OpCode.CLASS]: { name: "CLASS", operands: "const16" },
+    [OpCode.INHERIT]: { name: "INHERIT", operands: "none" },
+    [OpCode.METHOD]: { name: "METHOD", operands: "const16" },
+    [OpCode.FIELD_INIT]: { name: "FIELD_INIT", operands: "const16" },
+    [OpCode.GET_PROP]: { name: "GET_PROP", operands: "const16" },
+    [OpCode.SET_PROP]: { name: "SET_PROP", operands: "const16" },
+    [OpCode.INVOKE]: { name: "INVOKE", operands: "const16_u8" },
+    [OpCode.IMPORT_BUILTIN]: { name: "IMPORT_BUILTIN", operands: "const16" },
+};
+export class Chunk {
+    code = [];
+    constants = [];
+    locations = [];
+    emit(byte, loc = NO_LOC) {
+        if (byte < 0 || byte > 0xff) {
+            throw new RangeError(`Byte operand out of range (0..255): ${byte}`);
+        }
+        const offset = this.code.length;
+        this.code.push(byte & 0xff);
+        this.locations.push(loc);
+        return offset;
+    }
+    emitOp(op, loc = NO_LOC) {
+        return this.emit(op, loc);
+    }
+    emitU8(value, loc = NO_LOC) {
+        this.emit(value, loc);
+    }
+    emitU16(value, loc = NO_LOC) {
+        if (value < 0 || value > 0xffff) {
+            throw new RangeError(`u16 operand out of range (0..65535): ${value}`);
+        }
+        this.emit((value >> 8) & 0xff, loc);
+        this.emit(value & 0xff, loc);
+    }
+    emitOpU8(op, operand, loc = NO_LOC) {
+        this.emitOp(op, loc);
+        this.emitU8(operand, loc);
+    }
+    emitOpU16(op, operand, loc = NO_LOC) {
+        this.emitOp(op, loc);
+        this.emitU16(operand, loc);
+    }
+    addConstant(value) {
+        const idx = this.constants.length;
+        if (idx > 0xffff) {
+            throw new RangeError("Too many constants in a single chunk (max 65535).");
+        }
+        this.constants.push(value);
+        return idx;
+    }
+    emitConstant(value, loc = NO_LOC) {
+        const idx = this.addConstant(value);
+        this.emitOpU16(OpCode.CONST, idx, loc);
+        return idx;
+    }
+    /**
+     * Emits a forward jump with a 2-byte placeholder and returns the patch offset.
+     * Call `patchJump(offset)` once the target instruction position is known.
+     */
+    emitJump(op, loc = NO_LOC) {
+        this.emitOp(op, loc);
+        const patchOffset = this.code.length;
+        this.emit(0xff, loc);
+        this.emit(0xff, loc);
+        return patchOffset;
+    }
+    patchJump(patchOffset) {
+        const distance = this.code.length - patchOffset - 2;
+        if (distance < 0 || distance > 0xffff) {
+            throw new RangeError(`Jump distance out of range: ${distance}`);
+        }
+        this.code[patchOffset] = (distance >> 8) & 0xff;
+        this.code[patchOffset + 1] = distance & 0xff;
+    }
+    /**
+     * Emits a backward `LOOP` jump back to `loopStart`.
+     */
+    emitLoop(loopStart, loc = NO_LOC) {
+        this.emitOp(OpCode.LOOP, loc);
+        const distance = this.code.length - loopStart + 2;
+        if (distance < 0 || distance > 0xffff) {
+            throw new RangeError(`Loop body too large: ${distance}`);
+        }
+        this.emitU16(distance, loc);
+    }
+    readU8(offset) {
+        return this.code[offset];
+    }
+    readU16(offset) {
+        return (this.code[offset] << 8) | this.code[offset + 1];
+    }
+    locationAt(offset) {
+        return this.locations[offset] ?? NO_LOC;
+    }
+}
