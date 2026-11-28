@@ -121,6 +121,7 @@ export class VM {
     run(proto) {
         this.stack.length = 0;
         const chunk = proto.chunk;
+        const locals = new Array(proto.localCount).fill(V.void);
         let ip = 0;
         let steps = 0;
         const readU8 = () => chunk.code[ip++];
@@ -165,6 +166,16 @@ export class VM {
                 case OpCode.DUP:
                     this.stack.push(this.stack[this.stack.length - 1]);
                     break;
+                case OpCode.GET_LOCAL: {
+                    const slot = readU16();
+                    this.stack.push(locals[slot]);
+                    break;
+                }
+                case OpCode.SET_LOCAL: {
+                    const slot = readU16();
+                    locals[slot] = this.peek(0, loc);
+                    break;
+                }
                 case OpCode.DEFINE_GLOBAL: {
                     const name = readStringConst();
                     this.globals.set(name, this.pop(loc));
