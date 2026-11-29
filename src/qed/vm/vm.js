@@ -1,111 +1,8 @@
-import { QEDError } from "../core/diagnostics.js";
-import { NO_LOC, NumericTag, OpCode } from "./bytecode.js";
+import { NO_LOC, OpCode } from "./bytecode.js";
+import { RuntimeError, asBigInt, asIndex, asNumber, castNumeric, coerceToKind, commonNumericKind, execBinary, execCompare, execFactorial, negateValue, toIterableItems, valueKey, valueToString, } from "./ops.js";
+import { getBuiltinProp, loadBuiltinModule, registerCollectionConstructors } from "./stdlib.js";
 import { V } from "./value.js";
-const APPROX_EPSILON = 1e-9;
-export class RuntimeError extends QEDError {
-    constructor(message, loc = NO_LOC) {
-        super("runtime", message, loc.line, loc.column, 1, `Runtime error at ${loc.line}:${loc.column}: ${message}`);
-    }
-}
-export function valueToString(v) {
-    switch (v.kind) {
-        case "Int":
-        case "Float":
-        case "Double":
-            return String(v.value);
-        case "BigInt":
-            return v.value.toString();
-        case "Complex": {
-            if (v.im === 0)
-                return String(v.re);
-            if (v.re === 0)
-                return `${v.im}i`;
-            return v.im < 0 ? `${v.re} - ${-v.im}i` : `${v.re} + ${v.im}i`;
-        }
-        case "Boolean":
-            return v.value ? "true" : "false";
-        case "String":
-            return v.value;
-        case "None":
-            return "None";
-        case "Void":
-            return "Void";
-        default:
-            return `<${v.kind}>`;
-    }
-}
-const NUM_RANK = {
-    Int: 0,
-    BigInt: 1,
-    Float: 2,
-    Double: 3,
-    Complex: 4,
-};
-function isNumVal(v) {
-    return (v.kind === "Int" ||
-        v.kind === "BigInt" ||
-        v.kind === "Float" ||
-        v.kind === "Double" ||
-        v.kind === "Complex");
-}
-function promotedKind(a, b) {
-    if ((a.kind === "BigInt" && b.kind === "Float") ||
-        (a.kind === "Float" && b.kind === "BigInt")) {
-        return "Double";
-    }
-    return NUM_RANK[a.kind] >= NUM_RANK[b.kind] ? a.kind : b.kind;
-}
-function asNumber(v) {
-    switch (v.kind) {
-        case "Int":
-        case "Float":
-        case "Double":
-            return v.value;
-        case "BigInt":
-            return Number(v.value);
-        case "Complex":
-            return v.re;
-    }
-}
-function asComplex(v) {
-    return v.kind === "Complex" ? { re: v.re, im: v.im } : { re: asNumber(v), im: 0 };
-}
-function asBigInt(v) {
-    return v.kind === "BigInt" ? v.value : BigInt(Math.trunc(asNumber(v)));
-}
-function castNumeric(v, tag, loc) {
-    if (v.kind === "None")
-        return v;
-    if (!isNumVal(v)) {
-        throw new RuntimeError(`Cannot convert '${v.kind}' to numeric type.`, loc);
-    }
-    switch (tag) {
-        case NumericTag.Int:
-            return V.int(asNumber(v));
-        case NumericTag.BigInt:
-            return V.bigint(asBigInt(v));
-        case NumericTag.Float:
-            return V.float(asNumber(v));
-        case NumericTag.Double:
-            return V.double(asNumber(v));
-        case NumericTag.Complex: {
-            const c = asComplex(v);
-            return V.complex(c.re, c.im);
-        }
-    }
-}
-function complexPow(a, b) {
-    if (a.re === 0 && a.im === 0) {
-        return b.re === 0 && b.im === 0 ? V.complex(1, 0) : V.complex(0, 0);
-    }
-    const r = Math.hypot(a.re, a.im);
-    const theta = Math.atan2(a.im, a.re);
-    const lnR = Math.log(r);
-    const expRe = b.re * lnR - b.im * theta;
-    const expIm = b.re * theta + b.im * lnR;
-    const mag = Math.exp(expRe);
-    return V.complex(mag * Math.cos(expIm), mag * Math.sin(expIm));
-}
+export { RuntimeError, valueToString };
 export class VM {
     stack = [];
     frames = [];
@@ -117,6 +14,7 @@ export class VM {
         this.stdout = options.stdout ?? ((text) => console.log(text));
         this.maxSteps = options.maxSteps ?? 1_000_000;
         this.maxCallDepth = options.maxCallDepth ?? 1024;
+        registerCollectionConstructors(this.globals);
     }
     getGlobal(name) {
         return this.globals.get(name);
@@ -156,9 +54,8 @@ export class VM {
             return c.value;
         };
         while (this.frames.length > 0) {
-            if (frame.ip >= chunk.code.length) {
+            if (frame.ip >= chunk.code.length)
                 return V.void;
-            }
             if (++steps > this.maxSteps) {
                 throw new RuntimeError(`Execution exceeded limit of ${this.maxSteps} instructions.`, chunk.locationAt(frame.ip));
             }
@@ -189,7 +86,7 @@ export class VM {
                     break;
                 case OpCode.GET_LOCAL: {
                     const slot = readU16();
-                    this.stack.push(frame.locals[slot]);
+                    pushOrAutoInvoke(frame.locals[slot], loc);
                     break;
                 }
                 case OpCode.SET_LOCAL: {
@@ -225,14 +122,12 @@ export class VM {
                 }
                 case OpCode.SET_GLOBAL: {
                     const name = readStringConst();
-                    const val = this.peek(0, loc);
-                    this.globals.set(name, val);
+                    this.globals.set(name, this.peek(0, loc));
                     break;
                 }
                 case OpCode.CAST_NUM: {
                     const tag = readU8();
-                    const val = this.pop(loc);
-                    this.stack.push(castNumeric(val, tag, loc));
+                    this.stack.push(castNumeric(this.pop(loc), tag, loc));
                     break;
                 }
                 case OpCode.JUMP: {
@@ -243,17 +138,15 @@ export class VM {
                 case OpCode.JUMP_IF_FALSE: {
                     const dist = readU16();
                     const cond = this.pop(loc);
-                    if (cond.kind === "Boolean" && !cond.value) {
+                    if (cond.kind === "Boolean" && !cond.value)
                         frame.ip += dist;
-                    }
                     break;
                 }
                 case OpCode.JUMP_IF_TRUE: {
                     const dist = readU16();
                     const cond = this.pop(loc);
-                    if (cond.kind === "Boolean" && cond.value) {
+                    if (cond.kind === "Boolean" && cond.value)
                         frame.ip += dist;
-                    }
                     break;
                 }
                 case OpCode.LOOP: {
@@ -268,40 +161,29 @@ export class VM {
                 case OpCode.INT_DIV:
                 case OpCode.MOD:
                 case OpCode.POW:
+                case OpCode.CROSS:
                 case OpCode.BIT_AND:
                 case OpCode.BIT_OR:
                 case OpCode.BIT_XOR:
                 case OpCode.SHL:
-                case OpCode.SHR: {
+                case OpCode.SHR:
+                case OpCode.UNION:
+                case OpCode.INTER:
+                case OpCode.SET_DIFF: {
                     const b = this.pop(loc);
                     const a = this.pop(loc);
-                    this.stack.push(this.execBinary(op, a, b, loc));
+                    this.stack.push(execBinary(op, a, b, loc));
                     break;
                 }
-                case OpCode.NEG: {
-                    const a = this.pop(loc);
-                    if (a.kind === "Int")
-                        this.stack.push(V.int(-a.value));
-                    else if (a.kind === "BigInt")
-                        this.stack.push(V.bigint(-a.value));
-                    else if (a.kind === "Float")
-                        this.stack.push(V.float(-a.value));
-                    else if (a.kind === "Double")
-                        this.stack.push(V.double(-a.value));
-                    else if (a.kind === "Complex")
-                        this.stack.push(V.complex(-a.re, -a.im));
-                    else
-                        throw new RuntimeError(`Cannot negate '${a.kind}'.`, loc);
+                case OpCode.NEG:
+                    this.stack.push(negateValue(this.pop(loc), loc));
                     break;
-                }
                 case OpCode.POS:
-                    // Unary '+' is a no-op on numerics
                     break;
                 case OpCode.NOT: {
                     const a = this.pop(loc);
-                    if (a.kind !== "Boolean") {
-                        throw new RuntimeError(`Expected Boolean for '!'.`, loc);
-                    }
+                    if (a.kind !== "Boolean")
+                        throw new RuntimeError("Expected Boolean for '!'.", loc);
                     this.stack.push(V.bool(!a.value));
                     break;
                 }
@@ -312,30 +194,132 @@ export class VM {
                     else if (a.kind === "BigInt")
                         this.stack.push(V.bigint(~a.value));
                     else
-                        throw new RuntimeError(`Expected integer for '~'.`, loc);
+                        throw new RuntimeError("Expected integer for '~'.", loc);
                     break;
                 }
-                case OpCode.FACTORIAL: {
-                    const a = this.pop(loc);
-                    this.stack.push(this.execFactorial(a, loc));
+                case OpCode.FACTORIAL:
+                    this.stack.push(execFactorial(this.pop(loc), loc));
                     break;
-                }
                 case OpCode.EQ:
                 case OpCode.NEQ:
                 case OpCode.APPROX_EQ:
                 case OpCode.LT:
                 case OpCode.LE:
                 case OpCode.GT:
-                case OpCode.GE: {
+                case OpCode.GE:
+                case OpCode.IN: {
                     const b = this.pop(loc);
                     const a = this.pop(loc);
-                    this.stack.push(V.bool(this.execCompare(op, a, b, loc)));
+                    this.stack.push(V.bool(execCompare(op, a, b, loc)));
+                    break;
+                }
+                // --- Collections, Vectors & Matrices ---
+                case OpCode.BUILD_LIST: {
+                    const count = readU16();
+                    const elements = this.popMany(count, loc);
+                    this.stack.push({ kind: "List", elements });
+                    break;
+                }
+                case OpCode.BUILD_RANGE: {
+                    const flags = readU8();
+                    const inclusive = (flags & 1) !== 0;
+                    const hasStep = (flags & 2) !== 0;
+                    const stepVal = hasStep ? this.pop(loc) : undefined;
+                    const endVal = this.pop(loc);
+                    const startVal = this.pop(loc);
+                    this.stack.push(this.buildRange(startVal, endVal, stepVal, inclusive, loc));
+                    break;
+                }
+                case OpCode.BUILD_SET: {
+                    const count = readU16();
+                    const items = this.popMany(count, loc);
+                    const elements = new Map();
+                    for (const item of items)
+                        elements.set(valueKey(item), item);
+                    this.stack.push({ kind: "Set", elements });
+                    break;
+                }
+                case OpCode.BUILD_MAP: {
+                    const pairCount = readU16();
+                    const raw = this.popMany(pairCount * 2, loc);
+                    const entries = new Map();
+                    for (let i = 0; i < raw.length; i += 2) {
+                        entries.set(valueKey(raw[i]), { key: raw[i], value: raw[i + 1] });
+                    }
+                    this.stack.push({ kind: "Map", entries });
+                    break;
+                }
+                case OpCode.BUILD_VEC: {
+                    const count = readU16();
+                    const raw = this.popMany(count, loc);
+                    const kind = commonNumericKind(raw, loc);
+                    this.stack.push({ kind: "Vector", data: raw.map((el) => coerceToKind(el, kind, loc)) });
+                    break;
+                }
+                case OpCode.BUILD_MAT: {
+                    const rows = readU16();
+                    const cols = readU16();
+                    const raw = this.popMany(rows * cols, loc);
+                    const kind = commonNumericKind(raw, loc);
+                    this.stack.push({
+                        kind: "Matrix",
+                        rows,
+                        cols,
+                        data: raw.map((el) => coerceToKind(el, kind, loc)),
+                    });
+                    break;
+                }
+                case OpCode.INDEX_GET: {
+                    const idxCount = readU8();
+                    const indexes = this.popMany(idxCount, loc);
+                    const obj = this.pop(loc);
+                    this.stack.push(this.execIndexGet(obj, indexes, loc));
+                    break;
+                }
+                case OpCode.INDEX_SET: {
+                    const idxCount = readU8();
+                    const value = this.pop(loc);
+                    const indexes = this.popMany(idxCount, loc);
+                    const obj = this.pop(loc);
+                    this.execIndexSet(obj, indexes, value, loc);
+                    this.stack.push(value);
+                    break;
+                }
+                case OpCode.SLICE: {
+                    const flags = readU8();
+                    const endVal = (flags & 2) !== 0 ? this.pop(loc) : undefined;
+                    const startVal = (flags & 1) !== 0 ? this.pop(loc) : undefined;
+                    const obj = this.pop(loc);
+                    this.stack.push(this.execSlice(obj, startVal, endVal, loc));
+                    break;
+                }
+                case OpCode.ITER_INIT: {
+                    const iterable = this.pop(loc);
+                    this.stack.push({
+                        kind: "Iterator",
+                        items: toIterableItems(iterable, loc),
+                        index: 0,
+                    });
+                    break;
+                }
+                case OpCode.ITER_NEXT: {
+                    const dist = readU16();
+                    const iter = this.pop(loc);
+                    if (iter.kind !== "Iterator") {
+                        throw new RuntimeError("Corrupt bytecode: expected Iterator.", loc);
+                    }
+                    if (iter.index < iter.items.length) {
+                        this.stack.push(iter.items[iter.index++]);
+                    }
+                    else {
+                        frame.ip += dist;
+                    }
                     break;
                 }
                 case OpCode.GET_PROP: {
                     const prop = readStringConst();
                     const obj = this.pop(loc);
-                    this.stack.push(this.getBuiltinProp(obj, prop, loc));
+                    this.stack.push(getBuiltinProp(obj, prop, loc));
                     break;
                 }
                 case OpCode.CLOSURE: {
@@ -351,7 +335,7 @@ export class VM {
                 }
                 case OpCode.CALL: {
                     const argc = readU8();
-                    const args = this.stack.splice(this.stack.length - argc, argc);
+                    const args = this.popMany(argc, loc);
                     const callee = this.pop(loc);
                     if (callee.kind === "NativeFunc") {
                         this.stack.push(callee.fn(args));
@@ -361,22 +345,21 @@ export class VM {
                         syncFrame();
                     }
                     else {
-                        throw new RuntimeError(`Slice 1: cannot call '${callee.kind}' yet.`, loc);
+                        throw new RuntimeError(`Cannot call value of type '${callee.kind}'.`, loc);
                     }
                     break;
                 }
                 case OpCode.IMPORT_BUILTIN: {
                     const modName = readStringConst();
-                    this.loadBuiltinModule(modName, loc);
+                    loadBuiltinModule(modName, this.globals, this.stdout, loc);
                     break;
                 }
                 case OpCode.RETURN: {
                     const result = this.stack.pop() ?? V.void;
                     const finished = this.frames.pop();
                     this.stack.length = finished.stackBase;
-                    if (this.frames.length === 0) {
+                    if (this.frames.length === 0)
                         return result;
-                    }
                     this.stack.push(result);
                     syncFrame();
                     break;
@@ -393,6 +376,13 @@ export class VM {
             throw new RuntimeError("VM stack underflow.", loc);
         return v;
     }
+    popMany(count, loc) {
+        if (count === 0)
+            return [];
+        if (this.stack.length < count)
+            throw new RuntimeError("VM stack underflow.", loc);
+        return this.stack.splice(this.stack.length - count, count);
+    }
     peek(distance, loc) {
         const idx = this.stack.length - 1 - distance;
         if (idx < 0)
@@ -407,276 +397,140 @@ export class VM {
         for (let i = 0; i < args.length; i++) {
             locals[i] = args[i];
         }
-        this.frames.push({
-            closure: fn,
-            locals,
-            stackBase: this.stack.length,
-            ip: 0,
-        });
+        this.frames.push({ closure: fn, locals, stackBase: this.stack.length, ip: 0 });
     }
-    loadBuiltinModule(name, loc) {
-        if (name === "io") {
-            this.globals.set("print", {
-                kind: "NativeFunc",
-                name: "print",
-                fn: (args) => {
-                    this.stdout(valueToString(args[0] ?? V.str("")));
-                    return V.void;
-                },
-            });
-            this.globals.set("println", {
-                kind: "NativeFunc",
-                name: "println",
-                fn: (args) => {
-                    this.stdout(valueToString(args[0] ?? V.str("")));
-                    return V.void;
-                },
-            });
-            return;
+    buildRange(startVal, endVal, stepVal, inclusive, loc) {
+        const parts = stepVal ? [startVal, endVal, stepVal] : [startVal, endVal];
+        const kind = commonNumericKind(parts, loc);
+        const elements = [];
+        if (kind === "BigInt") {
+            const start = asBigInt(startVal);
+            const end = asBigInt(endVal);
+            const step = stepVal ? asBigInt(stepVal) : 1n;
+            if (step === 0n)
+                throw new RuntimeError("Range step cannot be zero.", loc);
+            for (let cur = start; step > 0n ? (inclusive ? cur <= end : cur < end) : inclusive ? cur >= end : cur > end; cur += step) {
+                if (elements.length >= this.maxSteps) {
+                    throw new RuntimeError("Range exceeded maximum allowed length.", loc);
+                }
+                elements.push(V.bigint(cur));
+            }
+            return { kind: "List", elements };
         }
-        throw new RuntimeError(`VM Slice 1: module '${name}' is not wired yet.`, loc);
+        const start = asNumber(startVal);
+        const end = asNumber(endVal);
+        const step = stepVal ? asNumber(stepVal) : 1;
+        if (step === 0)
+            throw new RuntimeError("Range step cannot be zero.", loc);
+        const wrap = (n) => kind === "Int" ? V.int(n) : kind === "Float" ? V.float(n) : V.double(n);
+        for (let cur = start; step > 0 ? (inclusive ? cur <= end + 1e-12 : cur < end - 1e-12) : inclusive ? cur >= end - 1e-12 : cur > end + 1e-12; cur += step) {
+            if (elements.length >= this.maxSteps) {
+                throw new RuntimeError("Range exceeded maximum allowed length.", loc);
+            }
+            elements.push(wrap(cur));
+        }
+        return { kind: "List", elements };
     }
-    getBuiltinProp(obj, prop, loc) {
-        if (prop === "toString") {
-            return V.str(valueToString(obj));
+    execIndexGet(obj, indexes, loc) {
+        if (obj.kind === "List" || obj.kind === "Deque") {
+            const idx = asIndex(indexes[0], loc);
+            if (idx < 0 || idx >= obj.elements.length) {
+                throw new RuntimeError(`Index ${idx} out of bounds (length ${obj.elements.length}).`, loc);
+            }
+            return obj.elements[idx];
         }
-        if (isNumVal(obj)) {
-            if (obj.kind === "Complex") {
-                switch (prop) {
-                    case "re": return V.double(obj.re);
-                    case "im": return V.double(obj.im);
-                    case "abs": return V.double(Math.hypot(obj.re, obj.im));
-                    case "arg": return V.double(Math.atan2(obj.im, obj.re));
-                    case "conj": return V.complex(obj.re, -obj.im);
-                    case "sqrt": {
-                        const r = Math.hypot(obj.re, obj.im);
-                        const re = Math.sqrt((r + obj.re) / 2);
-                        const im = Math.sign(obj.im || 1) * Math.sqrt((r - obj.re) / 2);
-                        return V.complex(re, obj.im === 0 && obj.re >= 0 ? 0 : im);
-                    }
-                    case "toComplex": return obj;
-                }
+        if (obj.kind === "Vector") {
+            const idx = asIndex(indexes[0], loc);
+            if (idx < 0 || idx >= obj.data.length) {
+                throw new RuntimeError(`Vector index ${idx} out of bounds (length ${obj.data.length}).`, loc);
             }
-            else {
-                const n = asNumber(obj);
-                switch (prop) {
-                    case "sqrt":
-                        if (n < 0)
-                            throw new RuntimeError("Cannot take real square root of negative number.", loc);
-                        return V.double(Math.sqrt(n));
-                    case "abs":
-                        if (obj.kind === "BigInt")
-                            return V.bigint(obj.value < 0n ? -obj.value : obj.value);
-                        if (obj.kind === "Int")
-                            return V.int(Math.abs(obj.value));
-                        if (obj.kind === "Float")
-                            return V.float(Math.abs(obj.value));
-                        return V.double(Math.abs(obj.value));
-                    case "toInt": return V.int(n);
-                    case "toBigInt": return V.bigint(asBigInt(obj));
-                    case "toFloat": return V.float(n);
-                    case "toDouble": return V.double(n);
-                    case "toComplex": return V.complex(n, 0);
-                }
+            return obj.data[idx];
+        }
+        if (obj.kind === "Matrix") {
+            const r = asIndex(indexes[0], loc);
+            if (r < 0 || r >= obj.rows) {
+                throw new RuntimeError(`Matrix row ${r} out of bounds (rows ${obj.rows}).`, loc);
             }
+            if (indexes.length === 1) {
+                return { kind: "Vector", data: obj.data.slice(r * obj.cols, (r + 1) * obj.cols) };
+            }
+            const c = asIndex(indexes[1], loc);
+            if (c < 0 || c >= obj.cols) {
+                throw new RuntimeError(`Matrix column ${c} out of bounds (cols ${obj.cols}).`, loc);
+            }
+            return obj.data[r * obj.cols + c];
+        }
+        if (obj.kind === "Map") {
+            const entry = obj.entries.get(valueKey(indexes[0]));
+            if (!entry) {
+                throw new RuntimeError(`Key '${valueToString(indexes[0])}' not found in Map.`, loc);
+            }
+            return entry.value;
         }
         if (obj.kind === "String") {
-            switch (prop) {
-                case "length": return V.int(obj.value.length);
-                case "isEmpty": return V.bool(obj.value.length === 0);
-                case "upper": return V.str(obj.value.toUpperCase());
-                case "lower": return V.str(obj.value.toLowerCase());
-                case "trim": return V.str(obj.value.trim());
+            const idx = asIndex(indexes[0], loc);
+            if (idx < 0 || idx >= obj.value.length) {
+                throw new RuntimeError(`String index ${idx} out of bounds (length ${obj.value.length}).`, loc);
             }
+            return V.str(obj.value[idx]);
         }
-        throw new RuntimeError(`Property '${prop}' not implemented for '${obj.kind}' yet.`, loc);
+        throw new RuntimeError(`Cannot index into '${obj.kind}'.`, loc);
     }
-    execFactorial(v, loc) {
-        if (v.kind === "Int") {
-            if (v.value < 0)
-                throw new RuntimeError("Factorial is undefined for negative integers.", loc);
-            let acc = 1;
-            for (let i = 2; i <= v.value; i++)
-                acc *= i;
-            return V.int(acc);
+    execIndexSet(obj, indexes, value, loc) {
+        if (obj.kind === "List" || obj.kind === "Deque") {
+            const idx = asIndex(indexes[0], loc);
+            if (idx < 0 || idx >= obj.elements.length) {
+                throw new RuntimeError(`Index ${idx} out of bounds (length ${obj.elements.length}).`, loc);
+            }
+            obj.elements[idx] = value;
+            return;
         }
-        if (v.kind === "BigInt") {
-            if (v.value < 0n)
-                throw new RuntimeError("Factorial is undefined for negative integers.", loc);
-            let acc = 1n;
-            for (let i = 2n; i <= v.value; i++)
-                acc *= i;
-            return V.bigint(acc);
+        if (obj.kind === "Vector") {
+            const idx = asIndex(indexes[0], loc);
+            if (idx < 0 || idx >= obj.data.length) {
+                throw new RuntimeError(`Vector index ${idx} out of bounds (length ${obj.data.length}).`, loc);
+            }
+            obj.data[idx] = value;
+            return;
         }
-        throw new RuntimeError(`Factorial requires an integer, got '${v.kind}'.`, loc);
+        if (obj.kind === "Matrix") {
+            const r = asIndex(indexes[0], loc);
+            if (r < 0 || r >= obj.rows) {
+                throw new RuntimeError(`Matrix row ${r} out of bounds (rows ${obj.rows}).`, loc);
+            }
+            if (indexes.length === 1) {
+                if (value.kind !== "Vector" || value.data.length !== obj.cols) {
+                    throw new RuntimeError(`Expected Vector of length ${obj.cols} for matrix row assignment.`, loc);
+                }
+                for (let c = 0; c < obj.cols; c++)
+                    obj.data[r * obj.cols + c] = value.data[c];
+                return;
+            }
+            const c = asIndex(indexes[1], loc);
+            if (c < 0 || c >= obj.cols) {
+                throw new RuntimeError(`Matrix column ${c} out of bounds (cols ${obj.cols}).`, loc);
+            }
+            obj.data[r * obj.cols + c] = value;
+            return;
+        }
+        if (obj.kind === "Map") {
+            obj.entries.set(valueKey(indexes[0]), { key: indexes[0], value });
+            return;
+        }
+        throw new RuntimeError(`Cannot assign by index on '${obj.kind}'.`, loc);
     }
-    execBinary(op, a, b, loc) {
-        if (op === OpCode.ADD && a.kind === "String" && b.kind === "String") {
-            return V.str(a.value + b.value);
+    execSlice(obj, startVal, endVal, loc) {
+        const start = startVal ? asIndex(startVal, loc) : undefined;
+        const end = endVal ? asIndex(endVal, loc) : undefined;
+        if (obj.kind === "List") {
+            return { kind: "List", elements: obj.elements.slice(start, end) };
         }
-        if (!isNumVal(a) || !isNumVal(b)) {
-            throw new RuntimeError(`Operator '${OpCode[op]}' not supported for '${a.kind}' and '${b.kind}'.`, loc);
+        if (obj.kind === "Vector") {
+            return { kind: "Vector", data: obj.data.slice(start, end) };
         }
-        // Integer-only operators
-        if (op === OpCode.INT_DIV ||
-            op === OpCode.MOD ||
-            op === OpCode.BIT_AND ||
-            op === OpCode.BIT_OR ||
-            op === OpCode.BIT_XOR ||
-            op === OpCode.SHL ||
-            op === OpCode.SHR) {
-            if (a.kind === "BigInt" || b.kind === "BigInt") {
-                const x = asBigInt(a);
-                const y = asBigInt(b);
-                switch (op) {
-                    case OpCode.INT_DIV:
-                        if (y === 0n)
-                            throw new RuntimeError("Division by zero.", loc);
-                        return V.bigint(x / y);
-                    case OpCode.MOD:
-                        if (y === 0n)
-                            throw new RuntimeError("Modulo by zero.", loc);
-                        return V.bigint(x % y);
-                    case OpCode.BIT_AND: return V.bigint(x & y);
-                    case OpCode.BIT_OR: return V.bigint(x | y);
-                    case OpCode.BIT_XOR: return V.bigint(x ^ y);
-                    case OpCode.SHL: return V.bigint(x << y);
-                    case OpCode.SHR: return V.bigint(x >> y);
-                }
-            }
-            const x = asNumber(a);
-            const y = asNumber(b);
-            switch (op) {
-                case OpCode.INT_DIV:
-                    if (y === 0)
-                        throw new RuntimeError("Division by zero.", loc);
-                    return V.int(Math.trunc(x / y));
-                case OpCode.MOD:
-                    if (y === 0)
-                        throw new RuntimeError("Modulo by zero.", loc);
-                    return V.int(x % y);
-                case OpCode.BIT_AND: return V.int(x & y);
-                case OpCode.BIT_OR: return V.int(x | y);
-                case OpCode.BIT_XOR: return V.int(x ^ y);
-                case OpCode.SHL: return V.int(x << y);
-                case OpCode.SHR: return V.int(x >> y);
-            }
+        if (obj.kind === "String") {
+            return V.str(obj.value.slice(start, end));
         }
-        const target = promotedKind(a, b);
-        if (op === OpCode.DIV) {
-            if (target === "Complex") {
-                const ca = asComplex(a);
-                const cb = asComplex(b);
-                const denom = cb.re * cb.re + cb.im * cb.im;
-                if (denom === 0)
-                    throw new RuntimeError("Division by zero.", loc);
-                return V.complex((ca.re * cb.re + ca.im * cb.im) / denom, (ca.im * cb.re - ca.re * cb.im) / denom);
-            }
-            const x = asNumber(a);
-            const y = asNumber(b);
-            if (y === 0)
-                throw new RuntimeError("Division by zero.", loc);
-            return target === "Float" ? V.float(x / y) : V.double(x / y);
-        }
-        if (target === "Complex") {
-            const ca = asComplex(a);
-            const cb = asComplex(b);
-            switch (op) {
-                case OpCode.ADD: return V.complex(ca.re + cb.re, ca.im + cb.im);
-                case OpCode.SUB: return V.complex(ca.re - cb.re, ca.im - cb.im);
-                case OpCode.MUL: return V.complex(ca.re * cb.re - ca.im * cb.im, ca.re * cb.im + ca.im * cb.re);
-                case OpCode.POW: return complexPow(ca, cb);
-            }
-        }
-        if (target === "BigInt") {
-            const x = asBigInt(a);
-            const y = asBigInt(b);
-            switch (op) {
-                case OpCode.ADD: return V.bigint(x + y);
-                case OpCode.SUB: return V.bigint(x - y);
-                case OpCode.MUL: return V.bigint(x * y);
-                case OpCode.POW:
-                    if (y < 0n)
-                        throw new RuntimeError("BigInt exponent cannot be negative.", loc);
-                    return V.bigint(x ** y);
-            }
-        }
-        const x = asNumber(a);
-        const y = asNumber(b);
-        const res = op === OpCode.ADD ? x + y
-            : op === OpCode.SUB ? x - y
-                : op === OpCode.MUL ? x * y
-                    : x ** y;
-        if (target === "Int")
-            return V.int(res);
-        if (target === "Float")
-            return V.float(res);
-        return V.double(res);
-    }
-    execCompare(op, a, b, loc) {
-        if (op === OpCode.APPROX_EQ) {
-            if (!isNumVal(a) || !isNumVal(b)) {
-                throw new RuntimeError(`Cannot apply '~=' to '${a.kind}' and '${b.kind}'.`, loc);
-            }
-            const ca = asComplex(a);
-            const cb = asComplex(b);
-            return Math.hypot(ca.re - cb.re, ca.im - cb.im) <= APPROX_EPSILON;
-        }
-        if (op === OpCode.EQ || op === OpCode.NEQ) {
-            let equal = false;
-            if (a.kind === "None" && b.kind === "None") {
-                equal = true;
-            }
-            else if (isNumVal(a) && isNumVal(b)) {
-                if (a.kind === "BigInt" && b.kind === "BigInt") {
-                    equal = a.value === b.value;
-                }
-                else if (a.kind === "Complex" || b.kind === "Complex") {
-                    const ca = asComplex(a);
-                    const cb = asComplex(b);
-                    equal = ca.re === cb.re && ca.im === cb.im;
-                }
-                else {
-                    equal = asNumber(a) === asNumber(b);
-                }
-            }
-            else if (a.kind === "String" && b.kind === "String") {
-                equal = a.value === b.value;
-            }
-            else if (a.kind === "Boolean" && b.kind === "Boolean") {
-                equal = a.value === b.value;
-            }
-            else if (a.kind === "Function" && b.kind === "Function") {
-                equal = a === b;
-            }
-            return op === OpCode.EQ ? equal : !equal;
-        }
-        if (a.kind === "String" && b.kind === "String") {
-            switch (op) {
-                case OpCode.LT: return a.value < b.value;
-                case OpCode.LE: return a.value <= b.value;
-                case OpCode.GT: return a.value > b.value;
-                case OpCode.GE: return a.value >= b.value;
-            }
-        }
-        if (isNumVal(a) && isNumVal(b)) {
-            if (a.kind === "BigInt" && b.kind === "BigInt") {
-                switch (op) {
-                    case OpCode.LT: return a.value < b.value;
-                    case OpCode.LE: return a.value <= b.value;
-                    case OpCode.GT: return a.value > b.value;
-                    case OpCode.GE: return a.value >= b.value;
-                }
-            }
-            const x = asNumber(a);
-            const y = asNumber(b);
-            switch (op) {
-                case OpCode.LT: return x < y;
-                case OpCode.LE: return x <= y;
-                case OpCode.GT: return x > y;
-                case OpCode.GE: return x >= y;
-            }
-        }
-        throw new RuntimeError(`Cannot compare '${a.kind}' and '${b.kind}'.`, loc);
+        throw new RuntimeError(`Cannot slice '${obj.kind}'.`, loc);
     }
 }
