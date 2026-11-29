@@ -294,7 +294,7 @@ export class Editor {
     }
 
     try {
-      const proto = new Compiler().compileProgram(result.ast, false, result.exprTypes);
+      const proto = new Compiler().compileProgram(result.ast, false, result.exprTypes, result.modules);
       const vm = new VM({
         stdout: (line) => this.logToConsole(line, "info"),
         maxSteps: 500_000,

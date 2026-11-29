@@ -213,7 +213,6 @@ export class VM {
                     this.stack.push(V.bool(execCompare(op, a, b, loc)));
                     break;
                 }
-                // --- Collections, Vectors & Matrices ---
                 case OpCode.BUILD_LIST: {
                     const count = readU16();
                     const elements = this.popMany(count, loc);
@@ -316,10 +315,74 @@ export class VM {
                     }
                     break;
                 }
+                case OpCode.CLASS: {
+                    const name = readStringConst();
+                    this.stack.push({
+                        kind: "Class",
+                        klass: { name, methods: new Map() },
+                    });
+                    break;
+                }
+                case OpCode.INHERIT: {
+                    const sub = this.pop(loc);
+                    const sup = this.pop(loc);
+                    if (sub.kind !== "Class" || sup.kind !== "Class") {
+                        throw new RuntimeError("Corrupt bytecode: INHERIT expects two Class values.", loc);
+                    }
+                    sub.klass.parent = sup.klass;
+                    break;
+                }
+                case OpCode.FIELD_INIT: {
+                    const fnConst = chunk.constants[readU16()];
+                    const clsVal = this.peek(0, loc);
+                    if (!fnConst || fnConst.kind !== "Function" || clsVal.kind !== "Class") {
+                        throw new RuntimeError("Corrupt bytecode: invalid FIELD_INIT.", loc);
+                    }
+                    clsVal.klass.fieldInit = fnConst.proto;
+                    break;
+                }
+                case OpCode.METHOD: {
+                    const methodName = readStringConst();
+                    const methodVal = this.pop(loc);
+                    const clsVal = this.peek(0, loc);
+                    if (clsVal.kind !== "Class") {
+                        throw new RuntimeError("Corrupt bytecode: METHOD expects Class on stack.", loc);
+                    }
+                    clsVal.klass.methods.set(methodName, methodVal);
+                    break;
+                }
                 case OpCode.GET_PROP: {
                     const prop = readStringConst();
                     const obj = this.pop(loc);
+                    if (obj.kind === "Instance") {
+                        if (obj.fields.has(prop)) {
+                            this.stack.push(obj.fields.get(prop));
+                            break;
+                        }
+                        const method = this.lookupClassMethod(obj.klass, prop);
+                        if (method) {
+                            if (!method.proto.hasParens) {
+                                this.pushCallFrame(method, [obj], loc);
+                                syncFrame();
+                            }
+                            else {
+                                this.stack.push({ kind: "BoundMethod", receiver: obj, method });
+                            }
+                            break;
+                        }
+                    }
                     this.stack.push(getBuiltinProp(obj, prop, loc));
+                    break;
+                }
+                case OpCode.SET_PROP: {
+                    const prop = readStringConst();
+                    const val = this.pop(loc);
+                    const obj = this.pop(loc);
+                    if (obj.kind !== "Instance") {
+                        throw new RuntimeError(`Cannot set property '${prop}' on '${obj.kind}'.`, loc);
+                    }
+                    obj.fields.set(prop, val);
+                    this.stack.push(val);
                     break;
                 }
                 case OpCode.CLOSURE: {
@@ -344,6 +407,16 @@ export class VM {
                         this.pushCallFrame(callee, args, loc);
                         syncFrame();
                     }
+                    else if (callee.kind === "BoundMethod") {
+                        if (callee.method.kind !== "Function") {
+                            throw new RuntimeError("Corrupt BoundMethod.", loc);
+                        }
+                        this.pushCallFrame(callee.method, [callee.receiver, ...args], loc);
+                        syncFrame();
+                    }
+                    else if (callee.kind === "Class") {
+                        this.instantiateClass(callee.klass, args, loc, syncFrame);
+                    }
                     else {
                         throw new RuntimeError(`Cannot call value of type '${callee.kind}'.`, loc);
                     }
@@ -360,7 +433,9 @@ export class VM {
                     this.stack.length = finished.stackBase;
                     if (this.frames.length === 0)
                         return result;
-                    this.stack.push(result);
+                    if (!finished.discardReturn) {
+                        this.stack.push(finished.returnOverride ?? result);
+                    }
                     syncFrame();
                     break;
                 }
@@ -389,7 +464,7 @@ export class VM {
             throw new RuntimeError("VM stack underflow.", loc);
         return this.stack[idx];
     }
-    pushCallFrame(fn, args, loc) {
+    pushCallFrame(fn, args, loc, opts) {
         if (this.frames.length >= this.maxCallDepth) {
             throw new RuntimeError(`Stack overflow: maximum call depth (${this.maxCallDepth}) exceeded.`, loc);
         }
@@ -397,7 +472,60 @@ export class VM {
         for (let i = 0; i < args.length; i++) {
             locals[i] = args[i];
         }
-        this.frames.push({ closure: fn, locals, stackBase: this.stack.length, ip: 0 });
+        this.frames.push({
+            closure: fn,
+            locals,
+            stackBase: opts?.stackBase ?? this.stack.length,
+            returnOverride: opts?.returnOverride,
+            discardReturn: opts?.discardReturn,
+            ip: 0,
+        });
+    }
+    lookupClassMethod(klass, name) {
+        for (let curr = klass; curr; curr = curr.parent) {
+            const method = curr.methods.get(name);
+            if (method && method.kind === "Function")
+                return method;
+        }
+        return undefined;
+    }
+    instantiateClass(klass, args, loc, syncFrame) {
+        const instance = { kind: "Instance", klass, fields: new Map() };
+        const fieldInits = [];
+        for (let curr = klass; curr; curr = curr.parent) {
+            if (curr.fieldInit)
+                fieldInits.push(curr.fieldInit);
+        }
+        fieldInits.reverse();
+        const initMethod = this.lookupClassMethod(klass, "init");
+        const totalFrames = fieldInits.length + (initMethod ? 1 : 0);
+        if (totalFrames === 0) {
+            this.stack.push(instance);
+            return;
+        }
+        if (this.frames.length + totalFrames > this.maxCallDepth) {
+            throw new RuntimeError(`Stack overflow: maximum call depth (${this.maxCallDepth}) exceeded.`, loc);
+        }
+        const callerStackBase = this.stack.length;
+        if (initMethod) {
+            this.pushCallFrame(initMethod, [instance, ...args], loc, {
+                stackBase: callerStackBase,
+                returnOverride: instance,
+            });
+        }
+        for (let i = fieldInits.length - 1; i >= 0; i--) {
+            const isLastToRun = !initMethod && i === fieldInits.length - 1;
+            const initClosure = {
+                kind: "Function",
+                proto: fieldInits[i],
+                upvalues: [],
+            };
+            this.pushCallFrame(initClosure, [instance], loc, {
+                stackBase: callerStackBase,
+                ...(isLastToRun ? { returnOverride: instance } : { discardReturn: true }),
+            });
+        }
+        syncFrame();
     }
     buildRange(startVal, endVal, stepVal, inclusive, loc) {
         const parts = stepVal ? [startVal, endVal, stepVal] : [startVal, endVal];

@@ -14,6 +14,7 @@ export class TypeChecker {
     classes = new Map();
     currentClass;
     exprTypes = new Map();
+    loadedModules = new Map();
     diagnostics = [];
     capture(fn) {
         try {
@@ -34,6 +35,7 @@ export class TypeChecker {
         this.loadingModules = options.loadingModules ?? new Set();
     }
     checkProgram(stmts) {
+        this.loadedModules.clear();
         this.diagnostics = [];
         for (const stmt of stmts) {
             if (stmt.kind === "ImportDecl")
@@ -129,9 +131,13 @@ export class TypeChecker {
                 for (const d of childDiags) {
                     this.diagnostics.push(d.file ? d : { ...d, file: importPath });
                 }
+                const modMap = new Map(child.loadedModules);
+                modMap.set(importPath, loaded.stmts);
                 exports = {
                     symbols: new Map(child.scope.entries()),
                     classes: new Map(child.classes),
+                    modules: modMap,
+                    exprTypes: new Map(child.exprTypes),
                 };
                 if (loadDiags.length === 0 && childDiags.length === 0) {
                     this.moduleCache.set(importPath, exports);
@@ -140,6 +146,14 @@ export class TypeChecker {
             finally {
                 this.loadingModules.delete(importPath);
             }
+        }
+        for (const [depPath, depStmts] of exports.modules) {
+            if (!this.loadedModules.has(depPath)) {
+                this.loadedModules.set(depPath, depStmts);
+            }
+        }
+        for (const [expr, type] of exports.exprTypes) {
+            this.exprTypes.set(expr, type);
         }
         for (const [name, clsInfo] of exports.classes) {
             const existing = this.classes.get(name);
@@ -865,6 +879,7 @@ export class TypeChecker {
                     if (field.isConst) {
                         throw new TypeCheckError(`Cannot reassign constant field '${prop}'.`, expr.token);
                     }
+                    this.exprTypes.set(expr.target, field.type);
                     const valueType = this.checkExpr(expr.value, field.type);
                     if (!isAssignable(valueType, field.type, this.isSubclass)) {
                         throw new TypeCheckError(`Cannot assign '${typeToString(valueType)}' to '${typeToString(field.type)}'.`, expr.token);

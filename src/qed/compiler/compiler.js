@@ -1,6 +1,7 @@
 import { TokenType } from "../core/token.js";
 import { Chunk, NO_LOC, NumericTag, OpCode } from "../vm/bytecode.js";
 import { V } from "../vm/value.js";
+import { BUILTIN_MODULES } from "../core/builtins.js";
 function locOf(token) {
     return token ? { line: token.line, column: token.column } : NO_LOC;
 }
@@ -21,6 +22,24 @@ function numericTagOf(typeNode) {
         default: return undefined;
     }
 }
+function numericTagFromType(type) {
+    if (!type)
+        return undefined;
+    const unwrapped = type.kind === "Optional" ? type.inner : type;
+    if (unwrapped.kind === "Primitive") {
+        switch (unwrapped.name) {
+            case "Int": return NumericTag.Int;
+            case "BigInt": return NumericTag.BigInt;
+            case "Float": return NumericTag.Float;
+            case "Double": return NumericTag.Double;
+            case "Complex": return NumericTag.Complex;
+        }
+    }
+    if (unwrapped.kind === "Vector" || unwrapped.kind === "Matrix") {
+        return numericTagFromType(unwrapped.element);
+    }
+    return undefined;
+}
 export class Compiler {
     enclosing;
     returnNumericTag;
@@ -40,18 +59,93 @@ export class Compiler {
         this.root = enclosing ? enclosing.root : this;
         this.scopeDepth = enclosing ? 1 : 0;
     }
-    compileProgram(stmts, returnLastExpr = false, exprTypes) {
+    compileProgram(stmts, returnLastExpr = false, exprTypes, modules) {
         this.exprTypes = exprTypes;
-        for (const stmt of stmts) {
-            if (stmt.kind === "VarDecl") {
-                const tag = numericTagOf(stmt.typeAnnotation);
-                if (tag !== undefined) {
-                    this.globalNumericTags.set(stmt.name.lexeme, tag);
+        const importedGroups = modules ? [...modules.values()] : [];
+        const allGroups = [...importedGroups, stmts];
+        const emittedBuiltins = new Set();
+        for (const group of allGroups) {
+            for (const stmt of group) {
+                if (stmt.kind !== "ImportDecl")
+                    continue;
+                const path = stmt.path.lexeme.slice(1, -1);
+                if (BUILTIN_MODULES.has(path) && !emittedBuiltins.has(path)) {
+                    emittedBuiltins.add(path);
+                    const nameIdx = this.chunk.addConstant(V.str(path));
+                    this.chunk.emitOpU16(OpCode.IMPORT_BUILTIN, nameIdx, locOf(stmt.path));
                 }
             }
         }
-        for (const stmt of stmts) {
-            if (stmt.kind === "FuncDecl") {
+        for (const group of allGroups) {
+            for (const stmt of group) {
+                if (stmt.kind === "VarDecl") {
+                    const tag = numericTagOf(stmt.typeAnnotation);
+                    if (tag !== undefined) {
+                        this.globalNumericTags.set(stmt.name.lexeme, tag);
+                    }
+                }
+            }
+        }
+        for (const group of allGroups) {
+            for (const stmt of group) {
+                if (stmt.kind !== "ClassDecl")
+                    continue;
+                const loc = locOf(stmt.identifier);
+                const nameIdx = this.chunk.addConstant(V.str(stmt.identifier.lexeme));
+                this.chunk.emitOpU16(OpCode.CLASS, nameIdx, loc);
+                this.chunk.emitOpU16(OpCode.DEFINE_GLOBAL, nameIdx, loc);
+            }
+        }
+        for (const group of allGroups) {
+            for (const stmt of group) {
+                if (stmt.kind !== "ClassDecl" || !stmt.inherits)
+                    continue;
+                const loc = locOf(stmt.inherits);
+                const parentIdx = this.chunk.addConstant(V.str(stmt.inherits.lexeme));
+                const childIdx = this.chunk.addConstant(V.str(stmt.identifier.lexeme));
+                this.chunk.emitOpU16(OpCode.GET_GLOBAL, parentIdx, loc);
+                this.chunk.emitOpU16(OpCode.GET_GLOBAL, childIdx, loc);
+                this.chunk.emitOp(OpCode.INHERIT, loc);
+            }
+        }
+        for (const group of allGroups) {
+            for (const stmt of group) {
+                if (stmt.kind !== "ClassDecl")
+                    continue;
+                const clsLoc = locOf(stmt.identifier);
+                const clsName = stmt.identifier.lexeme;
+                const clsNameIdx = this.chunk.addConstant(V.str(clsName));
+                this.chunk.emitOpU16(OpCode.GET_GLOBAL, clsNameIdx, clsLoc);
+                const fieldInitProto = this.compileFieldInitProto(stmt);
+                if (fieldInitProto) {
+                    const protoIdx = this.chunk.addConstant({
+                        kind: "Function",
+                        proto: fieldInitProto,
+                        upvalues: [],
+                    });
+                    this.chunk.emitOpU16(OpCode.FIELD_INIT, protoIdx, clsLoc);
+                }
+                for (const member of stmt.members) {
+                    if (member.kind !== "FuncDecl")
+                        continue;
+                    const mLoc = locOf(member.identifier);
+                    const mProto = this.compileFunctionProto(member, true, clsName);
+                    const mProtoIdx = this.chunk.addConstant({
+                        kind: "Function",
+                        proto: mProto,
+                        upvalues: [],
+                    });
+                    this.chunk.emitOpU16(OpCode.CLOSURE, mProtoIdx, mLoc);
+                    const mNameIdx = this.chunk.addConstant(V.str(member.identifier.lexeme));
+                    this.chunk.emitOpU16(OpCode.METHOD, mNameIdx, mLoc);
+                }
+                this.chunk.emitOp(OpCode.POP, clsLoc);
+            }
+        }
+        for (const group of allGroups) {
+            for (const stmt of group) {
+                if (stmt.kind !== "FuncDecl")
+                    continue;
                 const fnLoc = locOf(stmt.identifier);
                 const proto = this.compileFunctionProto(stmt);
                 const protoIdx = this.chunk.addConstant({ kind: "Function", proto, upvalues: [] });
@@ -60,10 +154,17 @@ export class Compiler {
                 this.chunk.emitOpU16(OpCode.DEFINE_GLOBAL, nameIdx, fnLoc);
             }
         }
-        const runtimeStmts = stmts.filter((s) => s.kind !== "FuncDecl");
-        for (let i = 0; i < runtimeStmts.length; i++) {
-            const stmt = runtimeStmts[i];
-            const isLast = i === runtimeStmts.length - 1;
+        const isRuntimeStmt = (s) => s.kind !== "ImportDecl" && s.kind !== "ClassDecl" && s.kind !== "FuncDecl";
+        for (const group of importedGroups) {
+            for (const stmt of group) {
+                if (isRuntimeStmt(stmt))
+                    this.compileStmt(stmt);
+            }
+        }
+        const mainRuntimeStmts = stmts.filter(isRuntimeStmt);
+        for (let i = 0; i < mainRuntimeStmts.length; i++) {
+            const stmt = mainRuntimeStmts[i];
+            const isLast = i === mainRuntimeStmts.length - 1;
             if (returnLastExpr && isLast && stmt.kind === "ExprStmt") {
                 this.compileExpr(stmt.expr);
                 this.chunk.emitOp(OpCode.RETURN, NO_LOC);
@@ -85,9 +186,12 @@ export class Compiler {
             upvalues: this.upvalues,
         };
     }
-    compileFunctionProto(stmt) {
+    compileFunctionProto(stmt, isMethod = false, className) {
         const child = new Compiler(this, numericTagOf(stmt.returnType));
         const fnLoc = locOf(stmt.identifier);
+        if (isMethod) {
+            child.declareLocal("this");
+        }
         for (const param of stmt.params) {
             const tag = numericTagOf(param.typeAnnotation);
             const slot = child.declareLocal(param.name.lexeme, tag);
@@ -103,9 +207,38 @@ export class Compiler {
         child.emitNumericCast(child.returnNumericTag, fnLoc);
         child.chunk.emitOp(OpCode.RETURN, fnLoc);
         return {
-            name: stmt.identifier.lexeme,
+            name: className ? `${className}.${stmt.identifier.lexeme}` : stmt.identifier.lexeme,
             arity: stmt.params.length,
             hasParens: stmt.hasParens ?? true,
+            localCount: child.nextLocalSlot,
+            chunk: child.chunk,
+            upvalues: child.upvalues,
+        };
+    }
+    compileFieldInitProto(stmt) {
+        const fields = stmt.members.filter((m) => m.kind === "VarDecl");
+        if (fields.length === 0)
+            return undefined;
+        const child = new Compiler(this);
+        child.declareLocal("this");
+        for (const field of fields) {
+            const loc = locOf(field.name);
+            child.chunk.emitOpU16(OpCode.GET_LOCAL, 0, loc);
+            child.operandDepth = 1;
+            child.compileExpr(field.initializer);
+            child.emitNumericCast(numericTagOf(field.typeAnnotation), loc);
+            const nameIdx = child.chunk.addConstant(V.str(field.name.lexeme));
+            child.chunk.emitOpU16(OpCode.SET_PROP, nameIdx, loc);
+            child.chunk.emitOp(OpCode.POP, loc);
+            child.operandDepth = 0;
+        }
+        const clsLoc = locOf(stmt.identifier);
+        child.chunk.emitOp(OpCode.VOID, clsLoc);
+        child.chunk.emitOp(OpCode.RETURN, clsLoc);
+        return {
+            name: `${stmt.identifier.lexeme}.<fieldInit>`,
+            arity: 0,
+            hasParens: true,
             localCount: child.nextLocalSlot,
             chunk: child.chunk,
             upvalues: child.upvalues,
@@ -374,6 +507,16 @@ export class Compiler {
                     }
                     this.compileExpr(expr.value);
                     this.chunk.emitOpU8(OpCode.INDEX_SET, expr.target.indexes.length, loc);
+                    return;
+                }
+                if (expr.target.kind === "MemberAccess") {
+                    const loc = locOf(expr.token);
+                    this.compileExpr(expr.target.object);
+                    this.compileExpr(expr.value);
+                    const fieldTag = numericTagFromType(this.root.exprTypes?.get(expr.target));
+                    this.emitNumericCast(fieldTag, loc);
+                    const nameIdx = this.chunk.addConstant(V.str(expr.target.name.lexeme));
+                    this.chunk.emitOpU16(OpCode.SET_PROP, nameIdx, loc);
                     return;
                 }
                 if (expr.target.kind !== "Identifier") {
@@ -678,6 +821,20 @@ export class Compiler {
                 const nameIdx = this.chunk.addConstant(V.str(expr.name.lexeme));
                 this.chunk.emitOpU16(OpCode.GET_PROP, nameIdx, locOf(expr.name));
                 return;
+            }
+            case "ThisExpr": {
+                const loc = locOf(expr.token);
+                const local = this.resolveLocal("this");
+                if (local) {
+                    this.chunk.emitOpU16(OpCode.GET_LOCAL, local.slot, loc);
+                    return;
+                }
+                const upvalue = this.resolveUpvalue("this");
+                if (upvalue) {
+                    this.chunk.emitOpU16(OpCode.GET_UPVALUE, upvalue.index, loc);
+                    return;
+                }
+                throw new Error("Compiler error: 'this' used outside a class method.");
             }
             case "FunctionCall": {
                 this.compileExpr(expr.object);
