@@ -38,6 +38,7 @@ self.onmessage = (e) => {
       false,
       result.exprTypes,
       result.modules,
+      result.resolvedNames,
     );
 
     const vm = new VM({

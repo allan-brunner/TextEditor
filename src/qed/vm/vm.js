@@ -125,6 +125,37 @@ export class VM {
                     this.globals.set(name, this.peek(0, loc));
                     break;
                 }
+                case OpCode.GET_SUPER: {
+                    const prop = readStringConst();
+                    const superVal = this.pop(loc);
+                    const receiver = this.pop(loc);
+                    if (superVal.kind !== "Class") {
+                        throw new RuntimeError("Corrupt bytecode: GET_SUPER expects Class.", loc);
+                    }
+                    const method = this.lookupClassMethod(superVal.klass, prop);
+                    if (!method) {
+                        throw new RuntimeError(`Superclass '${superVal.klass.name}' has no method '${prop}'.`, loc);
+                    }
+                    if (!method.proto.hasParens) {
+                        this.pushCallFrame(method, [receiver], loc);
+                        syncFrame();
+                    }
+                    else {
+                        this.stack.push({ kind: "BoundMethod", receiver, method });
+                    }
+                    break;
+                }
+                case OpCode.CONSTRUCT: {
+                    const initName = readStringConst();
+                    const argc = readU8();
+                    const args = this.popMany(argc, loc);
+                    const callee = this.pop(loc);
+                    if (callee.kind !== "Class") {
+                        throw new RuntimeError(`Cannot construct non-class value '${callee.kind}'.`, loc);
+                    }
+                    this.instantiateClass(callee.klass, initName, args, loc, syncFrame);
+                    break;
+                }
                 case OpCode.CAST_NUM: {
                     const tag = readU8();
                     this.stack.push(castNumeric(this.pop(loc), tag, loc));
@@ -415,7 +446,7 @@ export class VM {
                         syncFrame();
                     }
                     else if (callee.kind === "Class") {
-                        this.instantiateClass(callee.klass, args, loc, syncFrame);
+                        this.instantiateClass(callee.klass, "init$()", args, loc, syncFrame);
                     }
                     else {
                         throw new RuntimeError(`Cannot call value of type '${callee.kind}'.`, loc);
@@ -489,7 +520,7 @@ export class VM {
         }
         return undefined;
     }
-    instantiateClass(klass, args, loc, syncFrame) {
+    instantiateClass(klass, initName, args, loc, syncFrame) {
         const instance = { kind: "Instance", klass, fields: new Map() };
         const fieldInits = [];
         for (let curr = klass; curr; curr = curr.parent) {
@@ -497,7 +528,7 @@ export class VM {
                 fieldInits.push(curr.fieldInit);
         }
         fieldInits.reverse();
-        const initMethod = this.lookupClassMethod(klass, "init");
+        const initMethod = initName ? this.lookupClassMethod(klass, initName) : undefined;
         const totalFrames = fieldInits.length + (initMethod ? 1 : 0);
         if (totalFrames === 0) {
             this.stack.push(instance);

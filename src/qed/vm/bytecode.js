@@ -86,8 +86,10 @@ export var OpCode;
     OpCode[OpCode["FIELD_INIT"] = 66] = "FIELD_INIT";
     OpCode[OpCode["GET_PROP"] = 67] = "GET_PROP";
     OpCode[OpCode["SET_PROP"] = 68] = "SET_PROP";
-    OpCode[OpCode["INVOKE"] = 69] = "INVOKE";
-    OpCode[OpCode["IMPORT_BUILTIN"] = 70] = "IMPORT_BUILTIN";
+    OpCode[OpCode["GET_SUPER"] = 69] = "GET_SUPER";
+    OpCode[OpCode["CONSTRUCT"] = 70] = "CONSTRUCT";
+    OpCode[OpCode["INVOKE"] = 71] = "INVOKE";
+    OpCode[OpCode["IMPORT_BUILTIN"] = 72] = "IMPORT_BUILTIN";
 })(OpCode || (OpCode = {}));
 export const OPCODE_INFO = {
     [OpCode.CONST]: { name: "CONST", operands: "const16" },
@@ -159,6 +161,8 @@ export const OPCODE_INFO = {
     [OpCode.FIELD_INIT]: { name: "FIELD_INIT", operands: "const16" },
     [OpCode.GET_PROP]: { name: "GET_PROP", operands: "const16" },
     [OpCode.SET_PROP]: { name: "SET_PROP", operands: "const16" },
+    [OpCode.GET_SUPER]: { name: "GET_SUPER", operands: "const16" },
+    [OpCode.CONSTRUCT]: { name: "CONSTRUCT", operands: "const16_u8" },
     [OpCode.INVOKE]: { name: "INVOKE", operands: "const16_u8" },
     [OpCode.IMPORT_BUILTIN]: { name: "IMPORT_BUILTIN", operands: "const16" },
 };
@@ -195,6 +199,11 @@ export class Chunk {
     emitOpU16(op, operand, loc = NO_LOC) {
         this.emitOp(op, loc);
         this.emitU16(operand, loc);
+    }
+    emitOpU16U8(op, u16, u8, loc = NO_LOC) {
+        this.emitOp(op, loc);
+        this.emitU16(u16, loc);
+        this.emitU8(u8, loc);
     }
     addConstant(value) {
         const idx = this.constants.length;

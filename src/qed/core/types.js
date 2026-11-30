@@ -17,6 +17,12 @@ export function isOrdered(t) {
 export function isOrderedNumeric(t) {
     return isNumeric(t) && !(t.kind === "Primitive" && t.name === "Complex");
 }
+export function paramsEqual(a, b) {
+    return a.length === b.length && a.every((t, i) => typeEquals(t, b[i]));
+}
+export function mangleFuncName(name, params) {
+    return `${name}$(${params.map(typeToString).join(";")})`;
+}
 // Singleton helpers for common primitives
 export const Types = {
     Any: { kind: "Any" },

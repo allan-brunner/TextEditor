@@ -71,6 +71,7 @@ export var TokenType;
     TokenType["TO"] = "TO";
     TokenType["UNTIL"] = "UNTIL";
     TokenType["BY"] = "BY";
+    TokenType["SUPER"] = "SUPER";
     // Built-in type keywords
     TokenType["TYPE_BOOLEAN"] = "TYPE_BOOLEAN";
     TokenType["TYPE_INT"] = "TYPE_INT";
@@ -124,6 +125,7 @@ export const KEYWORDS = new Map(Object.entries({
     to: TokenType.TO,
     until: TokenType.UNTIL,
     by: TokenType.BY,
+    super: TokenType.SUPER,
     _: TokenType.UNDERLINE,
     // Types
     Boolean: TokenType.TYPE_BOOLEAN,
