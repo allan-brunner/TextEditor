@@ -86,6 +86,7 @@ export var TokenType;
     TokenType["TYPE_DEQUE"] = "TYPE_DEQUE";
     TokenType["TYPE_HEAP"] = "TYPE_HEAP";
     TokenType["TYPE_MAP"] = "TYPE_MAP";
+    TokenType["TYPE_VOID"] = "TYPE_VOID";
     // Literals & identifiers
     TokenType["IDENT"] = "IDENT";
     TokenType["INT_LIT"] = "INT_LIT";
@@ -139,4 +140,5 @@ export const KEYWORDS = new Map(Object.entries({
     Deque: TokenType.TYPE_DEQUE,
     Heap: TokenType.TYPE_HEAP,
     Map: TokenType.TYPE_MAP,
+    Void: TokenType.TYPE_VOID,
 }));

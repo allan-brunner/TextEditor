@@ -12,7 +12,7 @@ export class QedHighlighter extends Highlighter {
         this.types = new Set([
             "Boolean", "Int", "BigInt", "Float", "Double", "String",
             "Vector", "Matrix", "Complex", "List", "Set", "Deque",
-            "Heap", "Map"
+            "Heap", "Map", "Void"
         ]);
         this.literals = new Set(["true", "false", "None"]);
     }
