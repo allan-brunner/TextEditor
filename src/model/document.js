@@ -38,6 +38,7 @@ export class TextDocument {
             "   Click '+' in the top bar to create a new file.",
             "   Double-click any tab to rename it (Enter to confirm, Escape to cancel).",
             "   Syntax highlighting is automatic based on the file extension:",
+            "     • .qed      -> QED Language",
             "     • .c / .h   -> C89 Highlighter",
             "     • .js       -> JavaScript Highlighter",
             "     • .txt      -> Plain Text",
@@ -51,6 +52,7 @@ export class TextDocument {
             "   Ctrl + C / X / V      Copy / Cut / Paste",
             "   Ctrl + A              Select All",
             "   Ctrl + Mouse Wheel    Zoom In / Out",
+            "   Ctrl + J              Toggle Console",
             "",
             "Have fun building your language!"
         ];
@@ -147,7 +149,7 @@ export class TextDocument {
     }
 
     setText(text) {
-        const cleanLines = text.replace(/\r/g, "").split("\n").map(s => this._createLine(s));
+        const cleanLines = text.replace(/\r\n?/g, "").split("\n").map(s => this._createLine(s));
         this.lines = [this._createBloc(cleanLines.length ? cleanLines : [this._createLine("")])];
         this._reshapeBlocs();
     }
@@ -204,7 +206,7 @@ export class TextDocument {
     // --- Cursor & Selection Management ---
 
     isSpecialChar(char) {
-        return char === undefined || /\W/.test(char);
+        return char === undefined || !/[\p{L}\p{N}_]/u.test(char);
     }
 
     _clamp(val, low, high) {
@@ -360,13 +362,14 @@ export class TextDocument {
 
         this.deleteSelection();
 
-        const insertLines = text.replace(/\r/g, "").split("\n");
+        const insertLines = text.replace(/\r\n?/g, "").split("\n");
         const { line, col } = this.cursor;
         const s = this.lineAt(line).content;
 
         if (insertLines.length === 1) {
-            this.lineAt(line).content = s.slice(0, col) + text + s.slice(col);
-            this.setCursor(line, col + text.length);
+            const clean = insertLines[0];
+            this.lineAt(line).content = s.slice(0, col) + clean + s.slice(col);
+            this.setCursor(line, col + clean.length);
         } else {
             const prefix = s.slice(0, col) + insertLines[0];
             const suffix = insertLines[insertLines.length - 1] + s.slice(col);

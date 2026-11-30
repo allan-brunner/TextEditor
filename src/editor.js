@@ -7,8 +7,6 @@ import { saveDocument, deleteDocument } from "./storage.js";
 import { analyze } from "./qed/core/analyzer.js";
 import { tokenize } from "./qed/core/lexer.js";
 import { Parser } from "./qed/core/parser.js";
-import { Compiler } from "./qed/compiler/compiler.js";
-import { VM, RuntimeError } from "./qed/vm/vm.js";
 
 export class Editor {
   constructor(canvas) {
@@ -27,6 +25,8 @@ export class Editor {
     this.saveTimer = null;
     this.mousePos = null;
 
+    this.compositionText = "";
+
     // Console state
     this.consoleOpen = false;
     this.consoleLogs = [
@@ -37,12 +37,15 @@ export class Editor {
     ];
     this.consoleScrollY = 0;
 
+    this.diagnostics = [];
+    this.analysisTimer = null;
+
+    this.worker = null;
+    this.isRunning = false;
+
     this.openDocument("welcome.txt");
 
     this.input = new InputController(this, canvas);
-
-    this.diagnostics = [];
-    this.analysisTimer = null;
   }
 
   openDocument(id, initialText = null) {
@@ -83,6 +86,37 @@ export class Editor {
 
   get targetDoc() {
     return this.renamingTabId ? this.renameDoc : this.activeDoc;
+  }
+
+  setCompositionText(text) {
+    this.compositionText = text;
+    this.resetCaretBlink();
+    this.render();
+  }
+
+  insertText(text) {
+    const doc = this.targetDoc;
+    if (!doc || !text) return;
+
+    const isRenaming = Boolean(this.renamingTabId);
+    const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    const editLine = doc.inSelection
+      ? doc.getOrderedSelection().start.line
+      : doc.cursor.line;
+
+    if (isRenaming) {
+      const clean = normalized.replace(/\n/g, "");
+      if (!clean) return;
+      doc.insertText(clean);
+    } else {
+      doc.insertText(normalized);
+      this.onDocumentChanged(editLine);
+      this.renderer.ensureVisibleCursor(doc, this.consoleOpen);
+    }
+
+    this.resetCaretBlink();
+    this.input?.syncCaretBounds?.();
+    this.render();
   }
 
   createModuleLoader() {
@@ -232,13 +266,19 @@ export class Editor {
     this.render();
   }
 
-  logToConsole(text, type = "info", meta = null) {
+  logToConsole(text, type = "info", meta = null, shouldRender = null) {
     const lines = String(text).split("\n");
     for (const line of lines) {
       this.consoleLogs.push(
         meta ? { type, text: line, ...meta } : { type, text: line },
       );
     }
+
+    const MAX_LOGS = 2000;
+    if (this.consoleLogs.length > MAX_LOGS) {
+      this.consoleLogs.splice(0, this.consoleLogs.length - MAX_LOGS);
+    }
+
     const lineH = this.renderer.consoleLineHeight;
     const visibleH =
       this.renderer.consoleHeight - this.renderer.consoleHeaderHeight - 16;
@@ -246,7 +286,8 @@ export class Editor {
       0,
       this.consoleLogs.length * lineH - visibleH,
     );
-    this.render();
+
+    if (shouldRender) this.render();
   }
 
   jumpToLocation(file, line, column) {
@@ -262,7 +303,26 @@ export class Editor {
     this.render();
   }
 
+  stopExecution(silent = false) {
+    if (this.worker) {
+      this.worker.terminate();
+      this.worker = null;
+    }
+    if (this.isRunning) {
+      this.isRunning = false;
+      if (!silent) {
+        this.logToConsole("Execution stopped by user.", "warn");
+      }
+      this.render();
+    }
+  }
+
   runActiveDocument() {
+    if (this.isRunning) {
+      this.stopExecution();
+      return;
+    }
+
     this.toggleConsole(true);
     const file = this.activeDoc.id;
     const lang = this.currentLang || "TXT";
@@ -278,43 +338,88 @@ export class Editor {
       return;
     }
 
-    const result = this.analyzeActiveDocument();
+    const files = {};
+    for (const [id, doc] of this.documents.entries()) {
+      files[id] = doc.getText();
+    }
+
+    this.isRunning = true;
     this.render();
 
-    if (!result.ok) {
-      for (const d of result.diagnostics) {
-        const targetFile = d.file ?? file;
-        this.logToConsole(
-          `[${d.phase}] ${targetFile}:${d.line}:${d.column} — ${d.message}`,
-          "error",
-          { file: targetFile, line: d.line, column: d.column },
-        );
-      }
-      return;
-    }
+    const worker = new Worker(new URL("./qed-worker.js", import.meta.url), {
+      type: "module",
+    });
+    this.worker = worker;
 
-    try {
-      const proto = new Compiler().compileProgram(result.ast, false, result.exprTypes, result.modules);
-      const vm = new VM({
-        stdout: (line) => this.logToConsole(line, "info"),
-        maxSteps: 500_000,
-      });
-      vm.run(proto);
-      this.logToConsole("Execution finished (0 errors).", "success");
-    } catch (err) {
-      if (err instanceof RuntimeError) {
-        const d = err.toDiagnostic(file);
-        this.diagnostics = [d];
-        this.logToConsole(
-          `[runtime] ${file}:${d.line}:${d.column} — ${d.message}`,
-          "error",
-          { file, line: d.line, column: d.column },
-        );
-        this.render();
-      } else {
-        this.logToConsole(`Internal VM error: ${err.message}`, "error");
+    const finish = () => {
+      if (this.worker === worker) {
+        this.worker = null;
+        this.isRunning = false;
       }
-    }
+      worker.terminate();
+      this.render();
+    };
+
+    worker.onmessage = (e) => {
+      if (this.worker !== worker) return;
+      const msg = e.data;
+
+      switch (msg.type) {
+        case "stdout":
+          for (const line of msg.lines) {
+            this.logToConsole(line, "info", false);
+          }
+          this.render();
+          break;
+
+        case "diagnostics":
+          this.diagnostics = msg.diagnostics;
+          for (const d of msg.diagnostics) {
+            const targetFile = d.file ?? file;
+            this.logToConsole(
+              `[${d.phase}] ${targetFile}:${d.line}:${d.column} - ${d.message}`,
+              "error",
+              { file: targetFile, line: d.line, column: d.column },
+              false,
+            );
+          }
+          finish();
+          break;
+
+        case "runtime_error": {
+          const d = msg.diagnostic;
+          this.diagnostics = [d];
+          this.logToConsole(
+            `[runtime] ${file}:${d.line}:${d.column} - ${d.message}`,
+            "error",
+            { file, line: d.line, column: d.column },
+          );
+          finish();
+          break;
+        }
+
+        case "internal_error":
+          this.logToConsole(`Internal VM error: ${msg.message}`, "error");
+          finish();
+          break;
+
+        case "done":
+          this.logToConsole(
+            `Execution finished in ${msg.durationMs} ms.`,
+            "success",
+          );
+          finish();
+          break;
+      }
+    };
+
+    worker.onerror = (err) => {
+      if (this.worker !== worker) return;
+      this.logToConsole(`Worker error: ${err.message}`, "error");
+      finish();
+    };
+
+    worker.postMessage({ entryFile: file, files });
   }
 
   copy(e) {
@@ -345,21 +450,7 @@ export class Editor {
     const rawText = e.clipboardData?.getData("text/plain");
     if (!rawText) return;
     e.preventDefault();
-
-    const doc = this.targetDoc;
-    const text = this.renamingTabId ? rawText.replace(/[\r\n]/g, "") : rawText;
-
-    const startLine = doc.inSelection
-      ? doc.getOrderedSelection().start.line
-      : doc.cursor.line;
-    doc.insertText(text);
-    this.resetCaretBlink();
-
-    if (!this.renamingTabId) {
-      this.onDocumentChanged(startLine);
-      this.renderer.ensureVisibleCursor(doc);
-    }
-    this.render();
+    this.insertText(rawText);
   }
 
   setDpr(dpr) {
@@ -397,6 +488,8 @@ export class Editor {
         consoleScrollY: this.consoleScrollY,
         resizingConsole: Boolean(this.input?.resizingConsole),
         diagnostics: this.diagnostics,
+        isRunning: this.isRunning,
+        compositionText: this.compositionText,
       },
     );
   }
