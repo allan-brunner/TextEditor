@@ -29,6 +29,7 @@ export class Editor {
 
     // Console state
     this.consoleOpen = false;
+    this.consoleOpenLine = false;
     this.consoleLogs = [
       {
         type: "info",
@@ -261,12 +262,14 @@ export class Editor {
   }
 
   clearConsole() {
+    this.consoleOpenLine = false;
     this.consoleLogs = [];
     this.consoleScrollY = 0;
     this.render();
   }
 
   logToConsole(text, type = "info", meta = null, shouldRender = null) {
+    this.consoleOpenLine = false;
     const lines = String(text).split("\n");
     for (const line of lines) {
       this.consoleLogs.push(
@@ -288,6 +291,47 @@ export class Editor {
     );
 
     if (shouldRender) this.render();
+  }
+
+  appendConsoleStdout(text) {
+    if (!text) return;
+    const parts = String(text).split("\n");
+
+    if (this.consoleOpenLine && this.consoleLogs.length > 0) {
+      this.consoleLogs[this.consoleLogs.length - 1].text += parts[0];
+    } else {
+      this.consoleLogs.push({ type: "info", text: parts[0] });
+    }
+
+    for (let i = 1; i < parts.length - 1; i++) {
+      this.consoleLogs.push({ type: "info", text: parts[i] });
+    }
+
+    if (parts.length > 1) {
+      const trailing = parts[parts.length - 1];
+      if (trailing.length > 0) {
+        this.consoleLogs.push({ type: "info", text: trailing });
+        this.consoleOpenLine = true;
+      } else {
+        this.consoleOpenLine = false;
+      }
+    } else {
+      this.consoleOpenLine = true;
+    }
+
+    const MAX_LOGS = 2000;
+    if (this.consoleLogs.length > MAX_LOGS) {
+      this.consoleLogs.splice(0, this.consoleLogs.length - MAX_LOGS);
+    }
+
+    const lineH = this.renderer.consoleLineHeight;
+    const visibleH =
+      this.renderer.consoleHeight - this.renderer.consoleHeaderHeight - 16;
+    this.consoleScrollY = Math.max(
+      0,
+      this.consoleLogs.length * lineH - visibleH,
+    );
+    this.render();
   }
 
   jumpToLocation(file, line, column) {
@@ -352,6 +396,7 @@ export class Editor {
     this.worker = worker;
 
     const finish = () => {
+      this.consoleOpenLine = false;
       if (this.worker === worker) {
         this.worker = null;
         this.isRunning = false;
@@ -366,10 +411,7 @@ export class Editor {
 
       switch (msg.type) {
         case "stdout":
-          for (const line of msg.lines) {
-            this.logToConsole(line, "info", false);
-          }
-          this.render();
+          this.appendConsoleStdout(msg.text);
           break;
 
         case "diagnostics":

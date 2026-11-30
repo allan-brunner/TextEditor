@@ -20,13 +20,13 @@ self.onmessage = (e) => {
     return;
   }
 
-  let outBuffer = [];
+  let outBuffer = "";
   let lastFlush = performance.now();
 
   const flushStdout = () => {
     if (outBuffer.length === 0) return;
-    self.postMessage({ type: "stdout", lines: outBuffer });
-    outBuffer = [];
+    self.postMessage({ type: "stdout", text: outBuffer });
+    outBuffer = "";
     lastFlush = performance.now();
   };
 
@@ -43,8 +43,8 @@ self.onmessage = (e) => {
     const vm = new VM({
       maxSteps,
       stdout: (text) => {
-        outBuffer.push(text);
-        if (outBuffer.length >= 200 || performance.now() - lastFlush >= 33) {
+        outBuffer += text;
+        if (outBuffer.length >= 4096 || performance.now() - lastFlush >= 33) {
           flushStdout();
         }
       },
