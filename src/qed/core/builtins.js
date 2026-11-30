@@ -49,13 +49,17 @@ export const BUILTIN_MODULES = new Map([
     [
         "io",
         defineModule({
-            print: constSym(fn([Types.String], Types.Void)),
-            println: constSym(fn([Types.String], Types.Void)),
+            print: constSym(fn([Types.Any], Types.Void)),
+            println: constSym(fn([Types.Any], Types.Void)),
             input: constSym(fn([], Types.String)),
         }),
     ],
 ]);
 export function lookupBuiltinMember(objType, name) {
+    if (name === "toString" &&
+        !(objType.kind === "Primitive" && (objType.name === "Void" || objType.name === "Never"))) {
+        return Types.String;
+    }
     // Optional<T>
     if (objType.kind === "Optional") {
         switch (name) {
@@ -80,7 +84,6 @@ export function lookupBuiltinMember(objType, name) {
             case "toFloat": return isComplex ? undefined : Types.Float;
             case "toDouble": return isComplex ? undefined : Types.Double;
             case "toComplex": return Types.Complex;
-            case "toString": return Types.String;
         }
         if (isComplex) {
             switch (name) {
@@ -92,12 +95,6 @@ export function lookupBuiltinMember(objType, name) {
                     return Types.Complex;
             }
         }
-        return undefined;
-    }
-    // Boolean
-    if (objType.kind === "Primitive" && objType.name === "Boolean") {
-        if (name === "toString")
-            return Types.String;
         return undefined;
     }
     // String

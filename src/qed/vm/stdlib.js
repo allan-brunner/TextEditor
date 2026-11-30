@@ -72,7 +72,7 @@ export function loadBuiltinModule(name, globals, stdout, loc) {
     switch (name) {
         case "io":
             globals.set("print", native("print", (args) => { stdout(valueToString(args[0] ?? V.str(""))); return V.void; }));
-            globals.set("println", native("println", (args) => { stdout(valueToString(args[0] ?? V.str(""))); return V.void; }));
+            globals.set("println", native("println", (args) => { stdout(valueToString(args[0] ?? V.str("")) + "\n"); return V.void; }));
             globals.set("input", native("input", () => V.str("")));
             return;
         case "math": {

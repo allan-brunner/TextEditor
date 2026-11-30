@@ -752,8 +752,8 @@ export function matPower(m, exp, loc) {
     return acc;
 }
 export function execBinary(op, a, b, loc) {
-    if (op === OpCode.ADD && a.kind === "String" && b.kind === "String") {
-        return V.str(a.value + b.value);
+    if (op === OpCode.ADD && a.kind === "String" || b.kind === "String") {
+        return V.str(valueToString(a) + valueToString(b));
     }
     // Scalar + Scalar
     if (isNumVal(a) && isNumVal(b)) {

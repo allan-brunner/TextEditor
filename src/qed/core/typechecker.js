@@ -435,9 +435,10 @@ export class TypeChecker {
                 if (left.kind === "Matrix" && right.kind === "Matrix") {
                     return { kind: "Matrix", element: promoteNumeric(left.element, right.element) };
                 }
+                const isStr = (t) => t.kind === "Primitive" && t.name === "String";
+                const isVoidLike = (t) => t.kind === "Primitive" && (t.name === "Void" || t.name === "Never");
                 if (op.type === TokenType.PLUS &&
-                    left.kind === "Primitive" && left.name === "String" &&
-                    right.kind === "Primitive" && right.name === "String") {
+                    ((isStr(left) && !isVoidLike(right)) || (isStr(right) && !isVoidLike(left)))) {
                     return Types.String;
                 }
                 return fail();
@@ -812,6 +813,9 @@ export class TypeChecker {
                             ? { kind: "Function", params: method.params, returnType: method.returnType, hasParens: true }
                             : method.returnType;
                     }
+                    const classBuiltin = lookupBuiltinMember(objType, prop);
+                    if (classBuiltin)
+                        return classBuiltin;
                     throw new TypeCheckError(`Class '${objType.name}' has no field or method '${prop}'.`, expr.name);
                 }
                 const builtin = lookupBuiltinMember(objType, prop);

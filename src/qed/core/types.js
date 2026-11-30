@@ -19,6 +19,7 @@ export function isOrderedNumeric(t) {
 }
 // Singleton helpers for common primitives
 export const Types = {
+    Any: { kind: "Any" },
     Int: { kind: "Primitive", name: "Int" },
     BigInt: { kind: "Primitive", name: "BigInt" },
     Float: { kind: "Primitive", name: "Float" },
@@ -33,6 +34,7 @@ export const Types = {
 export const optionalOf = (inner) => inner.kind === "Optional" ? inner : { kind: "Optional", inner };
 export function typeToString(t) {
     switch (t.kind) {
+        case "Any": return "Any";
         case "Primitive": return t.name;
         case "Optional": return `${typeToString(t.inner)}?`;
         case "List": return `List<${typeToString(t.element)}>`;
@@ -51,6 +53,7 @@ export function typeEquals(a, b) {
     if (a.kind !== b.kind)
         return false;
     switch (a.kind) {
+        case "Any": return b.kind === "Any";
         case "Primitive": return a.name === b.name;
         case "Optional": return typeEquals(a.inner, b.inner);
         case "List":
@@ -96,6 +99,9 @@ export function promoteInteger(a, b) {
     return promoteNumeric(a, b);
 }
 export function isAssignable(source, target, isSubclass) {
+    if (target.kind === "Any") {
+        return !(source.kind === "Primitive" && source.name === "Void");
+    }
     if (source.kind === "Primitive" && source.name === "Never")
         return true;
     if (typeEquals(source, target))
