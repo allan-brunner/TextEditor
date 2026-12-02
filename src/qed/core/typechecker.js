@@ -471,6 +471,16 @@ export class TypeChecker {
                 : undefined;
         const mangledName = mangleFuncName(name, paramTypes);
         this.resolvedNames.set(stmt, mangledName);
+        const recordDeclHover = (retType) => {
+            const paramsStr = (stmt.hasParens ?? true)
+                ? `(${paramTypes.map(typeToString).join(", ")})`
+                : "";
+            const owner = isMethod && this.currentClass ? `${this.currentClass.name}.` : "";
+            this.recordHover(stmt.identifier, isMethod ? "method" : "function", `func ${owner}${name}${paramsStr}: ${typeToString(retType)}`, stmt.docComment);
+        };
+        if (declaredReturn) {
+            recordDeclHover(declaredReturn);
+        }
         const prevScope = this.scope;
         const prevMethodName = this.currentMethodName;
         this.scope = new Scope(prevScope);
@@ -532,6 +542,7 @@ export class TypeChecker {
             if (target)
                 target.returnType = inferred;
         }
+        recordDeclHover(inferred);
     }
     checkExpr(expr, expected) {
         const resolved = this.inferExpr(expr, expected);
