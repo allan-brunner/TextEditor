@@ -764,7 +764,13 @@ export class Editor {
 
     worker.onerror = (err) => {
       if (this.worker !== worker) return;
-      this.logToConsole(`Worker error: ${err.message}`, "error");
+      console.error("QED worker error:", err);
+
+      const detail = err?.message
+        ? `${err.message}${err.filename ? ` (${err.filename}:${err.lineno})` : ""}`
+        : "Failed to load or link qed-worker.js (try Ctrl+Shift+R or check DevTools Console/Network).";
+
+      this.logToConsole(`Worker error: ${detail}`, "error");
       finish();
     };
 
