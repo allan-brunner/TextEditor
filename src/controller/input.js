@@ -192,9 +192,25 @@ export class InputController {
       if (hit.type === "completion_popup") {
         return;
       }
+      if (hit.type === "tutorial_reset") {
+        this.editor.openTutorial(hit.id, true);
+        return;
+      }
+      if (hit.type === "tutorial_item") {
+        this.editor.openTutorial(hit.id, false);
+        return;
+      }
+      if (hit.type === "tutorial_popup") {
+        return;
+      }
+      if (hit.type === "toggle_tutorial") {
+        this.editor.toggleTutorialMenu();
+        return;
+      }
 
       this.editor.closeCompletions(false);
       this.editor.clearHover(false);
+      this.editor.toggleTutorialMenu(false, false);
 
       if (hit.type === "resize_console") {
         this.resizingConsole = true;
@@ -539,6 +555,12 @@ export class InputController {
     const doc = this.editor.targetDoc;
     let textChanged = false;
     let editLine = doc.cursor.line;
+
+    if (this.editor.tutorialMenuOpen && e.key === "Escape") {
+      e.preventDefault();
+      this.editor.toggleTutorialMenu(false);
+      return;
+    }
 
     if (!isRenaming && ctrl && (e.code === "Space" || e.key === " ")) {
       e.preventDefault();

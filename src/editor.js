@@ -8,6 +8,7 @@ import { analyze } from "./qed/core/analyzer.js";
 import { tokenize } from "./qed/core/lexer.js";
 import { Parser } from "./qed/core/parser.js";
 import { getHover, getCompletions } from "./qed/core/intellisense.js";
+import { QED_TUTORIALS } from "./tutorials.js";
 
 export class Editor {
   constructor(canvas) {
@@ -49,6 +50,8 @@ export class Editor {
     this.worker = null;
     this.isRunning = false;
 
+    this.tutorialMenuOpen = false;
+
     this.openDocument("welcome.txt");
 
     this.input = new InputController(this, canvas);
@@ -67,6 +70,7 @@ export class Editor {
   }
 
   switchDocument(id) {
+    this.tutorialMenuOpen = false;
     this.closeCompletions(false);
     this.clearHover(false);
     const doc = this.documents.get(id);
@@ -284,7 +288,8 @@ export class Editor {
       this.currentLang !== "QED" ||
       !this.activeDoc ||
       this.renamingTabId ||
-      this.completionMenu
+      this.completionMenu ||
+      this.tutorialMenuOpen
     ) {
       this.clearHover();
       return;
@@ -359,6 +364,7 @@ export class Editor {
   }
 
   triggerCompletions(manual = false) {
+    this.tutorialMenuOpen = false;
     if (this.renamingTabId || this.currentLang !== "QED" || !this.activeDoc) {
       this.closeCompletions();
       return;
@@ -491,6 +497,40 @@ export class Editor {
 
     this.onDocumentChanged(lineIdx);
     this.renderer.ensureVisibleCursor(doc, this.consoleOpen);
+    this.resetCaretBlink();
+    this.input?.syncCaretBounds?.();
+    this.render();
+  }
+
+  toggleTutorialMenu(forceState = null, shouldRender = true) {
+    const next = forceState !== null ? forceState : !this.tutorialMenuOpen;
+    if (next === this.tutorialMenuOpen) return;
+    this.tutorialMenuOpen = next;
+    if (next) {
+      this.closeCompletions(false);
+      this.clearHover(false);
+    }
+    if (shouldRender) this.render();
+  }
+
+  openTutorial(lessonId, reset = false) {
+    const lesson = QED_TUTORIALS.find((l) => l.id === lessonId);
+    if (!lesson) return;
+
+    this.tutorialMenuOpen = false;
+    const alreadyOpen = this.documents.has(lesson.id);
+
+    if (!alreadyOpen || reset) {
+      const doc = this.openDocument(lesson.id, lesson.content);
+      doc.inSelection = false;
+      doc.scrollX = 0;
+      doc.scrollY = 0;
+      doc.setCursor(0, 0);
+      this.scheduleSave();
+    } else {
+      this.switchDocument(lesson.id);
+    }
+
     this.resetCaretBlink();
     this.input?.syncCaretBounds?.();
     this.render();
@@ -801,6 +841,8 @@ export class Editor {
         compositionText: this.compositionText,
         hoverInfo: this.hoverInfo,
         completionMenu: this.completionMenu,
+        tutorialMenuOpen: this.tutorialMenuOpen,
+        tutorials: QED_TUTORIALS,
       },
     );
   }

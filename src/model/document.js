@@ -43,6 +43,11 @@ export class TextDocument {
             "     • .js       -> JavaScript Highlighter",
             "     • .txt      -> Plain Text",
             "",
+            "--- LEARN QED ---",
+            "   Click '? Tutorial' in the top bar to open 5 interactive, runnable lessons.",
+            "   Hover any symbol to inspect types & /// doc comments.",
+            "   Press Ctrl + Space (or type '.') for context-aware autocomplete.",
+            "",
             "--- THEMES ---",
             "   You can optionally set 'theme: midnight', 'theme: nord', or",
             "   'theme: solarized_dark' on the first line.",
@@ -52,6 +57,7 @@ export class TextDocument {
             "   Ctrl + C / X / V      Copy / Cut / Paste",
             "   Ctrl + A              Select All",
             "   Ctrl + Mouse Wheel    Zoom In / Out",
+            "   Ctrl + Space          Trigger Autocomplete",
             "   Ctrl + J              Toggle Console",
             "",
             "Have fun building your language!"
@@ -100,7 +106,9 @@ export class TextDocument {
         const dotIdx = this.id.lastIndexOf(".");
         if (dotIdx !== -1 && dotIdx < this.id.length - 1) {
             const ext = this.id.slice(dotIdx + 1).toUpperCase();
-            if (ext === "C" || ext === "H") {
+            if (ext === "QED") {
+                lang = "QED";
+            } else if (ext === "C" || ext === "H") {
                 lang = "C";
             } else if (ext === "JS" || ext === "MJS") {
                 lang = "JS";

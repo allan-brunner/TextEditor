@@ -25,6 +25,9 @@ export class Renderer {
     this.completionRowHeight = 24;
     this.completionBoxRect = null;
 
+    this.tutorialBoxRect = null;
+    this.tutorialBtnRight = 0;
+
     this.measure();
   }
 
@@ -203,6 +206,7 @@ export class Renderer {
     }
 
     this.completionBoxRect = null;
+    this.tutorialBoxRect = null;
 
     this.adjustPaddingWidth(nbLines);
 
@@ -419,6 +423,10 @@ export class Renderer {
 
     if (uiState.completionMenu) {
       this._drawCompletionMenu(w, h, doc, theme, mousePos, uiState);
+    }
+
+    if (uiState.tutorialMenuOpen) {
+      this._drawTutorialMenu(w, h, documents, theme, mousePos, uiState);
     }
 
     // Draw Custom Mouse Cursor on top of everything
@@ -639,6 +647,42 @@ export class Renderer {
       y: consoleBtnY,
       w: consoleBtnW,
       h: consoleBtnH,
+    });
+
+    // '? Tutorial' Dropdown Button
+    const tutBtnW = 92;
+    const tutBtnH = 24;
+    const tutBtnX = consoleBtnX - tutBtnW - 8;
+    const tutBtnY = (h - tutBtnH) / 2;
+    this.tutorialBtnRight = tutBtnX + tutBtnW;
+
+    const tutHovered =
+      mousePos &&
+      mousePos.x >= tutBtnX &&
+      mousePos.x <= tutBtnX + tutBtnW &&
+      mousePos.y >= tutBtnY &&
+      mousePos.y <= tutBtnY + tutBtnH;
+
+    ctx.fillStyle =
+      uiState.tutorialMenuOpen || tutHovered
+        ? (theme.get("tabHoverBg") ?? "#161f33")
+        : "transparent";
+    ctx.fillRect(tutBtnX, tutBtnY, tutBtnW, tutBtnH);
+
+    ctx.strokeStyle = uiState.tutorialMenuOpen
+      ? (theme.get("accent") ?? "#3b82f6")
+      : (theme.get("border") ?? "rgba(255, 255, 255, 0.2)");
+    ctx.strokeRect(tutBtnX, tutBtnY, tutBtnW, tutBtnH);
+
+    ctx.fillStyle = theme.get("foreground") ?? "#ffffff";
+    ctx.fillText("? Tutorial", tutBtnX + 10, h / 2 + 1);
+
+    this.uiHitboxes.push({
+      type: "toggle_tutorial",
+      x: tutBtnX,
+      y: tutBtnY,
+      w: tutBtnW,
+      h: tutBtnH,
     });
 
     // '▶ Run' Button on the right side
@@ -872,6 +916,13 @@ export class Renderer {
       y >= this.completionBoxRect.y &&
       y <= this.completionBoxRect.y + this.completionBoxRect.h;
 
+    const overTutorial =
+      this.tutorialBoxRect &&
+      x >= this.tutorialBoxRect.x &&
+      x <= this.tutorialBoxRect.x + this.tutorialBoxRect.w &&
+      y >= this.tutorialBoxRect.y &&
+      y <= this.tutorialBoxRect.y + this.tutorialBoxRect.h;
+
     if (onResizeBorder) {
       // Draw vertical resize cursor (ns-resize ↕)
       ctx.beginPath();
@@ -891,7 +942,7 @@ export class Renderer {
       ctx.lineTo(x + 3, y + 5);
       ctx.stroke();
     } else if (
-      !overCompletion &&
+      !overCompletion && !overTutorial &&
       ((y > this.topBarHeight &&
         y < editorBottom - 4 &&
         x >= this.paddingWidth) ||
@@ -1345,6 +1396,145 @@ export class Renderer {
           ctx.fillText(l, docX + padX, ly, docW - padX * 2);
           ly += 17;
         }
+      }
+    }
+
+    ctx.restore();
+  }
+
+  _drawTutorialMenu(w, h, documents, theme, mousePos, uiState) {
+    const lessons = uiState.tutorials ?? [];
+    if (lessons.length === 0) return;
+
+    const ctx = this.ctx;
+    const headerH = 32;
+    const rowH = 44;
+    const padY = 4;
+    const boxW = Math.min(340, w - 16);
+    const boxH = headerH + lessons.length * rowH + padY * 2;
+
+    const boxX = Math.max(8, Math.min(w - boxW - 8, this.tutorialBtnRight - boxW));
+    const boxY = this.topBarHeight + 4;
+
+    this.tutorialBoxRect = { x: boxX, y: boxY, w: boxW, h: boxH };
+
+    ctx.save();
+
+    // Shadow, background & border
+    ctx.fillStyle = "rgba(0, 0, 0, 0.5)";
+    ctx.fillRect(boxX + 3, boxY + 3, boxW, boxH);
+
+    ctx.fillStyle = theme.get("topbarBg") ?? "#060911";
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+
+    ctx.strokeStyle = theme.get("accent") ?? "#3b82f6";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+    this.uiHitboxes.push({
+      type: "tutorial_popup",
+      x: boxX,
+      y: boxY,
+      w: boxW,
+      h: boxH,
+    });
+
+    // Header
+    ctx.fillStyle = theme.get("tabActiveBg") ?? "#0b0f19";
+    ctx.fillRect(boxX + 1, boxY + 1, boxW - 2, headerH - 1);
+    ctx.fillStyle = theme.get("border") ?? "rgba(255, 255, 255, 0.12)";
+    ctx.fillRect(boxX + 1, boxY + headerH - 1, boxW - 2, 1);
+
+    ctx.font = `bold 11px ${this.fontFamily}`;
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = theme.get("foreground") ?? "#e6edf3";
+    ctx.fillText("QED INTERACTIVE TUTORIAL", boxX + 12, boxY + headerH / 2);
+
+    // Lesson rows
+    for (let i = 0; i < lessons.length; i++) {
+      const lesson = lessons[i];
+      const ry = boxY + headerH + padY + i * rowH;
+      const isOpen = documents.has(lesson.id);
+
+      const rowHovered =
+        mousePos &&
+        mousePos.x >= boxX &&
+        mousePos.x <= boxX + boxW &&
+        mousePos.y >= ry &&
+        mousePos.y <= ry + rowH;
+
+      if (rowHovered) {
+        ctx.fillStyle = theme.get("tabHoverBg") ?? "#161f33";
+        ctx.fillRect(boxX + 1, ry, boxW - 2, rowH);
+      }
+
+      // Number badge
+      const badgeX = boxX + 10;
+      const badgeY = ry + 11;
+      const badgeW = 24;
+      const badgeH = 20;
+      ctx.fillStyle = isOpen
+        ? (theme.get("string") ?? "#a3be8c")
+        : (theme.get("accent") ?? "#3b82f6");
+      ctx.fillRect(badgeX, badgeY, badgeW, badgeH);
+
+      ctx.font = `bold 11px ${this.fontFamily}`;
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#0b0f19";
+      ctx.fillText(lesson.badge, badgeX + 5, badgeY + badgeH / 2 + 0.5);
+
+      // Title & subtitle
+      const textX = badgeX + badgeW + 10;
+      const maxTextW = boxW - (textX - boxX) - (isOpen ? 36 : 12);
+
+      ctx.font = `bold 12px ${this.fontFamily}`;
+      ctx.fillStyle = theme.get("foreground") ?? "#e6edf3";
+      ctx.fillText(lesson.title, textX, ry + 15, maxTextW);
+
+      ctx.font = `11px ${this.fontFamily}`;
+      ctx.fillStyle = theme.get("gutter") ?? "rgba(255, 255, 255, 0.55)";
+      ctx.fillText(lesson.subtitle, textX, ry + 31, maxTextW);
+
+      this.uiHitboxes.push({
+        type: "tutorial_item",
+        id: lesson.id,
+        x: boxX,
+        y: ry,
+        w: boxW,
+        h: rowH,
+      });
+
+      // Reset icon ('↺') if the lesson tab is already open
+      if (isOpen) {
+        const resetSize = 22;
+        const resetX = boxX + boxW - resetSize - 8;
+        const resetY = ry + (rowH - resetSize) / 2;
+        const resetHovered =
+          mousePos &&
+          mousePos.x >= resetX &&
+          mousePos.x <= resetX + resetSize &&
+          mousePos.y >= resetY &&
+          mousePos.y <= resetY + resetSize;
+
+        if (resetHovered) {
+          ctx.fillStyle = "rgba(255, 203, 107, 0.22)";
+          ctx.fillRect(resetX, resetY, resetSize, resetSize);
+          ctx.fillStyle = theme.get("literal") ?? "#ffcb6b";
+        } else {
+          ctx.fillStyle = theme.get("gutter") ?? "rgba(255, 255, 255, 0.55)";
+        }
+
+        ctx.font = `14px ${this.fontFamily}`;
+        ctx.fillText("↺", resetX + 5, resetY + resetSize / 2 + 0.5);
+
+        this.uiHitboxes.push({
+          type: "tutorial_reset",
+          id: lesson.id,
+          x: resetX,
+          y: resetY,
+          w: resetSize,
+          h: resetSize,
+        });
       }
     }
 
