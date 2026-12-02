@@ -1,4 +1,4 @@
-import { RuntimeError, asBigInt, asIndex, asNumber, dotProduct, execBinaryScalar, heapPop, heapPush, heapToSortedList, isNumVal, matDeterminant, matInverse, matTrace, matTranspose, toIterableItems, valueKey, valueToString, valuesEqual, } from "./ops.js";
+import { RuntimeError, asBigInt, asIndex, asNumber, dotProduct, execBinaryScalar, heapPop, heapPush, heapToSortedList, isNumVal, matDeterminant, matInverse, matTrace, matTranspose, toIterableItems, valueKey, valueToString, valuesEqual, zeroOfKind, } from "./ops.js";
 import { OpCode } from "./bytecode.js";
 import { V } from "./value.js";
 const native = (name, fn) => ({
@@ -243,7 +243,7 @@ export function getBuiltinProp(obj, prop, loc) {
             }
             case "sum": {
                 if (obj.data.length === 0)
-                    return V.double(0);
+                    return zeroOfKind(obj.elemKind);
                 let acc = obj.data[0];
                 for (let i = 1; i < obj.data.length; i++) {
                     acc = execBinaryScalar(OpCode.ADD, acc, obj.data[i], loc);

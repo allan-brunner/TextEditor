@@ -1369,9 +1369,6 @@ export class Renderer {
           Math.min(editorBottom - docH - 4, boxY)
         );
 
-        ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
-        ctx.fillRect(docX + 3, docY + 3, docW, docH);
-
         ctx.fillStyle = theme.get("topbarBg") ?? "#060911";
         ctx.fillRect(docX, docY, docW, docH);
 

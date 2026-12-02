@@ -16,6 +16,12 @@ export class Scope {
     lookupOwn(name) {
         return this.symbols.get(name);
     }
+    lookupWithOwner(name) {
+        const own = this.symbols.get(name);
+        if (own)
+            return { entry: own, owner: this };
+        return this.parent?.lookupWithOwner(name);
+    }
     hasOwn(name) {
         return this.symbols.has(name);
     }

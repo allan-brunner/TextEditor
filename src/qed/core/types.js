@@ -17,6 +17,25 @@ export function isOrdered(t) {
 export function isOrderedNumeric(t) {
     return isNumeric(t) && !(t.kind === "Primitive" && t.name === "Complex");
 }
+/**
+ * Strict subtyping where runtime value representations are directly compatible
+ * without emitting a CAST_NUM conversion.
+ */
+export function isRepresentationSubtype(source, target, isSubclass) {
+    if (source.kind === "Primitive" && source.name === "Never")
+        return true;
+    if (typeEquals(source, target))
+        return true;
+    if (target.kind === "Optional") {
+        if (source.kind === "Primitive" && source.name === "None")
+            return true;
+        return isRepresentationSubtype(source, target.inner, isSubclass);
+    }
+    if (source.kind === "Class" && target.kind === "Class" && isSubclass) {
+        return isSubclass(source.name, target.name);
+    }
+    return false;
+}
 export function paramsEqual(a, b) {
     return a.length === b.length && a.every((t, i) => typeEquals(t, b[i]));
 }

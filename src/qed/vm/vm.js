@@ -293,7 +293,7 @@ export class VM {
                     const count = readU16();
                     const raw = this.popMany(count, loc);
                     const kind = commonNumericKind(raw, loc);
-                    this.stack.push({ kind: "Vector", data: raw.map((el) => coerceToKind(el, kind, loc)) });
+                    this.stack.push({ kind: "Vector", data: raw.map((el) => coerceToKind(el, kind, loc)), elemKind: kind });
                     break;
                 }
                 case OpCode.BUILD_MAT: {
@@ -695,7 +695,7 @@ export class VM {
             return { kind: "List", elements: obj.elements.slice(start, end) };
         }
         if (obj.kind === "Vector") {
-            return { kind: "Vector", data: obj.data.slice(start, end) };
+            return { kind: "Vector", data: obj.data.slice(start, end), elemKind: obj.elemKind };
         }
         if (obj.kind === "String") {
             return V.str(obj.value.slice(start, end));

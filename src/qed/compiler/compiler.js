@@ -40,6 +40,15 @@ function numericTagFromType(type) {
     }
     return undefined;
 }
+function numericTagFromName(name) {
+    switch (name) {
+        case "Int": return NumericTag.Int;
+        case "BigInt": return NumericTag.BigInt;
+        case "Float": return NumericTag.Float;
+        case "Double": return NumericTag.Double;
+        case "Complex": return NumericTag.Complex;
+    }
+}
 export class Compiler {
     enclosing;
     returnNumericTag;
@@ -55,6 +64,7 @@ export class Compiler {
     scopeDepth;
     nextLocalSlot = 0;
     operandDepth = 0;
+    coercions;
     constructor(enclosing, returnNumericTag, superClassName) {
         this.enclosing = enclosing;
         this.returnNumericTag = returnNumericTag;
@@ -62,9 +72,10 @@ export class Compiler {
         this.scopeDepth = enclosing ? 1 : 0;
         this.superClassName = superClassName ?? enclosing?.superClassName;
     }
-    compileProgram(stmts, returnLastExpr = false, exprTypes, modules, resolvedNames) {
+    compileProgram(stmts, returnLastExpr = false, exprTypes, modules, resolvedNames, coercions) {
         this.exprTypes = exprTypes;
         this.resolvedNames = resolvedNames;
+        this.coercions = coercions;
         const importedGroups = modules ? [...modules.values()] : [];
         const allGroups = [...importedGroups, stmts];
         const emittedBuiltins = new Set();
@@ -201,14 +212,7 @@ export class Compiler {
         }
         for (const param of stmt.params) {
             const tag = numericTagOf(param.typeAnnotation);
-            const slot = child.declareLocal(param.name.lexeme, tag);
-            if (tag !== undefined && tag !== NumericTag.Int) {
-                const pLoc = locOf(param.name);
-                child.chunk.emitOpU16(OpCode.GET_LOCAL, slot, pLoc);
-                child.chunk.emitOpU8(OpCode.CAST_NUM, tag, pLoc);
-                child.chunk.emitOpU16(OpCode.SET_LOCAL, slot, pLoc);
-                child.chunk.emitOp(OpCode.POP, pLoc);
-            }
+            child.declareLocal(param.name.lexeme, tag);
         }
         child.compileExpr(stmt.body);
         child.emitNumericCast(child.returnNumericTag, fnLoc);
@@ -306,6 +310,8 @@ export class Compiler {
         return undefined;
     }
     emitNumericCast(tag, loc) {
+        if (this.root.coercions)
+            return;
         if (tag !== undefined && tag !== NumericTag.Int) {
             this.chunk.emitOpU8(OpCode.CAST_NUM, tag, loc);
         }
@@ -401,13 +407,23 @@ export class Compiler {
     compileExpr(expr) {
         const depthBefore = this.operandDepth;
         this.emitExpr(expr);
+        const coerceTo = this.root.coercions?.get(expr);
+        if (coerceTo && !(expr.kind === "IntLit" && coerceTo === "BigInt")) {
+            this.chunk.emitOpU8(OpCode.CAST_NUM, numericTagFromName(coerceTo), NO_LOC);
+        }
         this.operandDepth = depthBefore + 1;
     }
     emitExpr(expr) {
         switch (expr.kind) {
-            case "IntLit":
+            case "IntLit": {
+                const coerceTo = this.root.coercions?.get(expr);
+                if (coerceTo === "BigInt") {
+                    this.chunk.emitConstant(V.bigint(expr.value), locOf(expr.token));
+                    return;
+                }
                 this.chunk.emitConstant(V.int(Number(expr.value)), locOf(expr.token));
                 return;
+            }
             case "FloatLit":
                 this.chunk.emitConstant(V.float(expr.value), locOf(expr.token));
                 return;
@@ -456,7 +472,14 @@ export class Compiler {
             case "VectorLit": {
                 for (const el of expr.elements)
                     this.compileExpr(el);
-                this.chunk.emitOpU16(OpCode.BUILD_VEC, expr.elements.length, locOf(expr.token));
+                const loc = locOf(expr.token);
+                this.chunk.emitOpU16(OpCode.BUILD_VEC, expr.elements.length, loc);
+                if (expr.elements.length === 0) {
+                    const tag = numericTagFromType(this.root.exprTypes?.get(expr));
+                    if (tag !== undefined && tag !== NumericTag.Double) {
+                        this.chunk.emitOpU8(OpCode.CAST_NUM, tag, loc);
+                    }
+                }
                 return;
             }
             case "MatrixLit": {
