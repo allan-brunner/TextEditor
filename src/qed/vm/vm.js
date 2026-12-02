@@ -1,5 +1,5 @@
 import { NO_LOC, OpCode } from "./bytecode.js";
-import { RuntimeError, asBigInt, asIndex, asNumber, castNumeric, coerceToKind, commonNumericKind, execBinary, execCompare, execFactorial, isNumVal, negateValue, toIterableItems, valueKey, valueToString, execApproxEqual, } from "./ops.js";
+import { RuntimeError, asBigInt, asIndex, asNumber, castNumeric, coerceToKind, commonNumericKind, execBinary, execCompare, execFactorial, isNumVal, negateValue, toIterableItems, valueKey, valueToString, execApproxEqual, cloneValue, } from "./ops.js";
 import { getBuiltinProp, loadBuiltinModule, registerCollectionConstructors } from "./stdlib.js";
 import { V } from "./value.js";
 export { RuntimeError, valueToString };
@@ -91,7 +91,9 @@ export class VM {
                 }
                 case OpCode.SET_LOCAL: {
                     const slot = readU16();
-                    frame.locals[slot] = this.peek(0, loc);
+                    const val = cloneValue(this.pop(loc));
+                    frame.locals[slot] = val;
+                    this.stack.push(cloneValue(val));
                     break;
                 }
                 case OpCode.GET_UPVALUE: {
@@ -103,12 +105,14 @@ export class VM {
                 case OpCode.SET_UPVALUE: {
                     const idx = readU16();
                     const uv = frame.closure.upvalues[idx];
-                    uv.locals[uv.slot] = this.peek(0, loc);
+                    const val = cloneValue(this.pop(loc));
+                    uv.locals[uv.slot] = val;
+                    this.stack.push(cloneValue(val));
                     break;
                 }
                 case OpCode.DEFINE_GLOBAL: {
                     const name = readStringConst();
-                    this.globals.set(name, this.pop(loc));
+                    this.globals.set(name, cloneValue(this.pop(loc)));
                     break;
                 }
                 case OpCode.GET_GLOBAL: {
@@ -122,7 +126,9 @@ export class VM {
                 }
                 case OpCode.SET_GLOBAL: {
                     const name = readStringConst();
-                    this.globals.set(name, this.peek(0, loc));
+                    const val = cloneValue(this.pop(loc));
+                    this.globals.set(name, val);
+                    this.stack.push(cloneValue(val));
                     break;
                 }
                 case OpCode.GET_SUPER: {
@@ -256,7 +262,7 @@ export class VM {
                 }
                 case OpCode.BUILD_LIST: {
                     const count = readU16();
-                    const elements = this.popMany(count, loc);
+                    const elements = this.popMany(count, loc).map(cloneValue);
                     this.stack.push({ kind: "List", elements });
                     break;
                 }
@@ -274,8 +280,10 @@ export class VM {
                     const count = readU16();
                     const items = this.popMany(count, loc);
                     const elements = new Map();
-                    for (const item of items)
-                        elements.set(valueKey(item), item);
+                    for (const item of items) {
+                        const copy = cloneValue(item);
+                        elements.set(valueKey(copy), copy);
+                    }
                     this.stack.push({ kind: "Set", elements });
                     break;
                 }
@@ -284,7 +292,7 @@ export class VM {
                     const raw = this.popMany(pairCount * 2, loc);
                     const entries = new Map();
                     for (let i = 0; i < raw.length; i += 2) {
-                        entries.set(valueKey(raw[i]), { key: raw[i], value: raw[i + 1] });
+                        entries.set(valueKey(raw[i]), { key: raw[i], value: cloneValue(raw[i + 1]) });
                     }
                     this.stack.push({ kind: "Map", entries });
                     break;
@@ -318,11 +326,11 @@ export class VM {
                 }
                 case OpCode.INDEX_SET: {
                     const idxCount = readU8();
-                    const value = this.pop(loc);
+                    const value = cloneValue(this.pop(loc));
                     const indexes = this.popMany(idxCount, loc);
                     const obj = this.pop(loc);
                     this.execIndexSet(obj, indexes, value, loc);
-                    this.stack.push(value);
+                    this.stack.push(cloneValue(value));
                     break;
                 }
                 case OpCode.SLICE: {
@@ -417,13 +425,13 @@ export class VM {
                 }
                 case OpCode.SET_PROP: {
                     const prop = readStringConst();
-                    const val = this.pop(loc);
+                    const val = cloneValue(this.pop(loc));
                     const obj = this.pop(loc);
                     if (obj.kind !== "Instance") {
                         throw new RuntimeError(`Cannot set property '${prop}' on '${obj.kind}'.`, loc);
                     }
                     obj.fields.set(prop, val);
-                    this.stack.push(val);
+                    this.stack.push(cloneValue(val));
                     break;
                 }
                 case OpCode.CLOSURE: {
@@ -445,14 +453,14 @@ export class VM {
                         this.stack.push(callee.fn(args));
                     }
                     else if (callee.kind === "Function") {
-                        this.pushCallFrame(callee, args, loc);
+                        this.pushCallFrame(callee, args.map(cloneValue), loc);
                         syncFrame();
                     }
                     else if (callee.kind === "BoundMethod") {
                         if (callee.method.kind !== "Function") {
                             throw new RuntimeError("Corrupt BoundMethod.", loc);
                         }
-                        this.pushCallFrame(callee.method, [callee.receiver, ...args], loc);
+                        this.pushCallFrame(callee.method, [callee.receiver, ...args.map(cloneValue)], loc);
                         syncFrame();
                     }
                     else if (callee.kind === "Class") {
@@ -475,7 +483,7 @@ export class VM {
                     if (this.frames.length === 0)
                         return result;
                     if (!finished.discardReturn) {
-                        this.stack.push(finished.returnOverride ?? result);
+                        this.stack.push(finished.returnOverride ?? cloneValue(result));
                     }
                     syncFrame();
                     break;
@@ -549,7 +557,7 @@ export class VM {
         }
         const callerStackBase = this.stack.length;
         if (initMethod) {
-            this.pushCallFrame(initMethod, [instance, ...args], loc, {
+            this.pushCallFrame(initMethod, [instance, ...args.map(cloneValue)], loc, {
                 stackBase: callerStackBase,
                 returnOverride: instance,
             });
@@ -683,7 +691,8 @@ export class VM {
             return;
         }
         if (obj.kind === "Map") {
-            obj.entries.set(valueKey(indexes[0]), { key: indexes[0], value });
+            const key = cloneValue(indexes[0]);
+            obj.entries.set(valueKey(indexes[0]), { key, value });
             return;
         }
         throw new RuntimeError(`Cannot assign by index on '${obj.kind}'.`, loc);
@@ -692,7 +701,7 @@ export class VM {
         const start = startVal ? asIndex(startVal, loc) : undefined;
         const end = endVal ? asIndex(endVal, loc) : undefined;
         if (obj.kind === "List") {
-            return { kind: "List", elements: obj.elements.slice(start, end) };
+            return { kind: "List", elements: obj.elements.slice(start, end).map(cloneValue) };
         }
         if (obj.kind === "Vector") {
             return { kind: "Vector", data: obj.data.slice(start, end), elemKind: obj.elemKind };

@@ -1,4 +1,4 @@
-import { RuntimeError, asBigInt, asIndex, asNumber, dotProduct, execBinaryScalar, heapPop, heapPush, heapToSortedList, isNumVal, matDeterminant, matInverse, matTrace, matTranspose, toIterableItems, valueKey, valueToString, valuesEqual, zeroOfKind, } from "./ops.js";
+import { RuntimeError, asBigInt, asIndex, asNumber, dotProduct, execBinaryScalar, heapPop, heapPush, heapToSortedList, isNumVal, matDeterminant, matInverse, matTrace, matTranspose, toIterableItems, valueKey, valueToString, valuesEqual, zeroOfKind, cloneValue, } from "./ops.js";
 import { OpCode } from "./bytecode.js";
 import { V } from "./value.js";
 const native = (name, fn) => ({
@@ -34,13 +34,14 @@ function gcdInt(a, b) {
 export function registerCollectionConstructors(globals) {
     globals.set("List", native("List", (args) => ({
         kind: "List",
-        elements: args.length === 1 ? toIterableItems(args[0], { line: 1, column: 1 }) : [],
+        elements: args.length === 1 ? toIterableItems(args[0], { line: 1, column: 1 }).map(cloneValue) : [],
     })));
     globals.set("Set", native("Set", (args) => {
         const elements = new Map();
         if (args.length === 1) {
             for (const item of toIterableItems(args[0], { line: 1, column: 1 })) {
-                elements.set(valueKey(item), item);
+                const copy = cloneValue(item);
+                elements.set(valueKey(copy), copy);
             }
         }
         return { kind: "Set", elements };
@@ -49,20 +50,20 @@ export function registerCollectionConstructors(globals) {
         const entries = new Map();
         if (args.length === 1 && args[0].kind === "Map") {
             for (const [k, v] of args[0].entries) {
-                entries.set(k, { key: v.key, value: v.value });
+                entries.set(k, { key: cloneValue(v.key), value: cloneValue(v.value) });
             }
         }
         return { kind: "Map", entries };
     }));
     globals.set("Deque", native("Deque", (args) => ({
         kind: "Deque",
-        elements: args.length === 1 ? toIterableItems(args[0], { line: 1, column: 1 }) : [],
+        elements: args.length === 1 ? toIterableItems(args[0], { line: 1, column: 1 }).map(cloneValue) : [],
     })));
     globals.set("Heap", native("Heap", (args) => {
         const elements = [];
         if (args.length === 1) {
             for (const item of toIterableItems(args[0], { line: 1, column: 1 })) {
-                heapPush(elements, item, { line: 1, column: 1 });
+                heapPush(elements, cloneValue(item), { line: 1, column: 1 });
             }
         }
         return { kind: "Heap", elements };
@@ -158,10 +159,10 @@ export function getBuiltinProp(obj, prop, loc) {
                 if (obj.kind === "None") {
                     throw new RuntimeError("Called 'unwrap()' on 'None'.", loc);
                 }
-                return obj;
+                return cloneValue(obj);
             });
         case "unwrapOr":
-            return native("unwrapOr", (args) => (obj.kind === "None" ? (args[0] ?? V.none) : obj));
+            return native("unwrapOr", (args) => (obj.kind === "None" ? (cloneValue(args[0]) ?? V.none) : cloneValue(obj)));
         case "toString":
             return V.str(valueToString(obj));
     }
@@ -290,12 +291,12 @@ export function getBuiltinProp(obj, prop, loc) {
         switch (prop) {
             case "length": return V.int(obj.elements.length);
             case "isEmpty": return V.bool(obj.elements.length === 0);
-            case "first": return obj.elements.length > 0 ? obj.elements[0] : V.none;
-            case "last": return obj.elements.length > 0 ? obj.elements[obj.elements.length - 1] : V.none;
-            case "push": return native("push", (args) => { obj.elements.push(args[0]); return V.void; });
+            case "first": return obj.elements.length > 0 ? cloneValue(obj.elements[0]) : V.none;
+            case "last": return obj.elements.length > 0 ? cloneValue(obj.elements[obj.elements.length - 1]) : V.none;
+            case "push": return native("push", (args) => { obj.elements.push(cloneValue(args[0])); return V.void; });
             case "pop": return native("pop", () => obj.elements.pop() ?? V.none);
             case "contains": return native("contains", (args) => V.bool(obj.elements.some((e) => valuesEqual(e, args[0]))));
-            case "reverse": return native("reverse", () => ({ kind: "List", elements: [...obj.elements].reverse() }));
+            case "reverse": return native("reverse", () => ({ kind: "List", elements: [...obj.elements].map(cloneValue).reverse() }));
         }
     }
     // Set<T>
@@ -303,7 +304,7 @@ export function getBuiltinProp(obj, prop, loc) {
         switch (prop) {
             case "length": return V.int(obj.elements.size);
             case "isEmpty": return V.bool(obj.elements.size === 0);
-            case "add": return native("add", (args) => { obj.elements.set(valueKey(args[0]), args[0]); return V.void; });
+            case "add": return native("add", (args) => { const item = cloneValue(args[0]); obj.elements.set(valueKey(item), item); return V.void; });
             case "remove": return native("remove", (args) => V.bool(obj.elements.delete(valueKey(args[0]))));
             case "contains": return native("contains", (args) => V.bool(obj.elements.has(valueKey(args[0]))));
         }
@@ -313,10 +314,10 @@ export function getBuiltinProp(obj, prop, loc) {
         switch (prop) {
             case "length": return V.int(obj.elements.length);
             case "isEmpty": return V.bool(obj.elements.length === 0);
-            case "front": return obj.elements.length > 0 ? obj.elements[0] : V.none;
-            case "back": return obj.elements.length > 0 ? obj.elements[obj.elements.length - 1] : V.none;
-            case "pushFront": return native("pushFront", (args) => { obj.elements.unshift(args[0]); return V.void; });
-            case "pushBack": return native("pushBack", (args) => { obj.elements.push(args[0]); return V.void; });
+            case "front": return obj.elements.length > 0 ? cloneValue(obj.elements[0]) : V.none;
+            case "back": return obj.elements.length > 0 ? cloneValue(obj.elements[obj.elements.length - 1]) : V.none;
+            case "pushFront": return native("pushFront", (args) => { obj.elements.unshift(cloneValue(args[0])); return V.void; });
+            case "pushBack": return native("pushBack", (args) => { obj.elements.push(cloneValue(args[0])); return V.void; });
             case "popFront": return native("popFront", () => obj.elements.shift() ?? V.none);
             case "popBack": return native("popBack", () => obj.elements.pop() ?? V.none);
             case "contains": return native("contains", (args) => V.bool(obj.elements.some((e) => valuesEqual(e, args[0]))));
@@ -327,10 +328,10 @@ export function getBuiltinProp(obj, prop, loc) {
         switch (prop) {
             case "length": return V.int(obj.elements.length);
             case "isEmpty": return V.bool(obj.elements.length === 0);
-            case "peek": return obj.elements.length > 0 ? obj.elements[0] : V.none;
-            case "push": return native("push", (args) => { heapPush(obj.elements, args[0], loc); return V.void; });
+            case "peek": return obj.elements.length > 0 ? cloneValue(obj.elements[0]) : V.none;
+            case "push": return native("push", (args) => { heapPush(obj.elements, cloneValue(args[0]), loc); return V.void; });
             case "pop": return native("pop", () => heapPop(obj.elements, loc));
-            case "toList": return native("toList", () => ({ kind: "List", elements: heapToSortedList(obj.elements, loc) }));
+            case "toList": return native("toList", () => ({ kind: "List", elements: heapToSortedList(obj.elements.map(cloneValue), loc) }));
         }
     }
     // Map<K, V>
@@ -338,12 +339,12 @@ export function getBuiltinProp(obj, prop, loc) {
         switch (prop) {
             case "length": return V.int(obj.entries.size);
             case "isEmpty": return V.bool(obj.entries.size === 0);
-            case "keys": return { kind: "List", elements: [...obj.entries.values()].map((e) => e.key) };
-            case "values": return { kind: "List", elements: [...obj.entries.values()].map((e) => e.value) };
+            case "keys": return { kind: "List", elements: [...obj.entries.values()].map((e) => e.key).map(cloneValue) };
+            case "values": return { kind: "List", elements: [...obj.entries.values()].map((e) => e.value).map(cloneValue) };
             case "get":
                 return native("get", (args) => {
                     const entry = obj.entries.get(valueKey(args[0]));
-                    return entry ? entry.value : V.none;
+                    return entry ? cloneValue(entry.value) : V.none;
                 });
             case "remove":
                 return native("remove", (args) => {
@@ -354,7 +355,8 @@ export function getBuiltinProp(obj, prop, loc) {
                 });
             case "set":
                 return native("set", (args) => {
-                    obj.entries.set(valueKey(args[0]), { key: args[0], value: args[1] });
+                    const k = cloneValue(args[0]);
+                    obj.entries.set(valueKey(k), { key: k, value: cloneValue(args[1]) });
                     return V.void;
                 });
             case "has":
