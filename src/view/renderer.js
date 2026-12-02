@@ -21,6 +21,10 @@ export class Renderer {
     this.uiHitboxes = [];
     this.renameBoxMeta = null;
 
+    this.completionMaxVisible = 8;
+    this.completionRowHeight = 24;
+    this.completionBoxRect = null;
+
     this.measure();
   }
 
@@ -197,6 +201,8 @@ export class Renderer {
       }
       diagnosticsByLine.get(lineIdx).push(diag);
     }
+
+    this.completionBoxRect = null;
 
     this.adjustPaddingWidth(nbLines);
 
@@ -384,8 +390,14 @@ export class Renderer {
       this._drawConsole(w, h, theme, mousePos, uiState);
     }
 
-    if (activeDiagnostics.length > 0 && mousePos && !uiState.resizingConsole) {
-      this._drawDiagnosticTooltip(
+    let diagShown = false;
+    if (
+      activeDiagnostics.length > 0 &&
+      mousePos &&
+      !uiState.resizingConsole &&
+      !uiState.completionMenu
+    ) {
+      diagShown = this._drawDiagnosticTooltip(
         w,
         h,
         doc,
@@ -394,6 +406,19 @@ export class Renderer {
         mousePos,
         uiState,
       );
+    }
+
+    if (
+      !diagShown &&
+      !uiState.completionMenu &&
+      !uiState.resizingConsole &&
+      uiState.hoverInfo
+    ) {
+      this._drawHoverCard(w, h, doc, theme, uiState.hoverInfo, uiState);
+    }
+
+    if (uiState.completionMenu) {
+      this._drawCompletionMenu(w, h, doc, theme, mousePos, uiState);
     }
 
     // Draw Custom Mouse Cursor on top of everything
@@ -840,6 +865,13 @@ export class Renderer {
       y >= this.renameBoxMeta.boxY &&
       y <= this.renameBoxMeta.boxY + this.renameBoxMeta.boxH;
 
+    const overCompletion =
+      this.completionBoxRect &&
+      x >= this.completionBoxRect.x &&
+      x <= this.completionBoxRect.x + this.completionBoxRect.w &&
+      y >= this.completionBoxRect.y &&
+      y <= this.completionBoxRect.y + this.completionBoxRect.h;
+
     if (onResizeBorder) {
       // Draw vertical resize cursor (ns-resize ↕)
       ctx.beginPath();
@@ -859,10 +891,11 @@ export class Renderer {
       ctx.lineTo(x + 3, y + 5);
       ctx.stroke();
     } else if (
-      (y > this.topBarHeight &&
+      !overCompletion &&
+      ((y > this.topBarHeight &&
         y < editorBottom - 4 &&
         x >= this.paddingWidth) ||
-      overRenameBox
+        overRenameBox)
     ) {
       // Draw I-Beam cursor
       const halfH = overRenameBox ? 7 : Math.round(this.lineHeight * 0.45);
@@ -929,7 +962,7 @@ export class Renderer {
       mousePos.y >= editorBottom ||
       mousePos.x < this.paddingWidth
     ) {
-      return;
+      return false;
     }
 
     const contentX = mousePos.x + doc.scrollX - this.paddingWidth;
@@ -939,7 +972,7 @@ export class Renderer {
     const hoverCol = Math.floor(contentX / this.charWidth);
 
     const lineDiags = diagnosticsByLine.get(hoverLine);
-    if (!lineDiags) return;
+    if (!lineDiags) return false;
 
     const lineLen = doc.lineAt(hoverLine)?.content.length ?? 0;
     const hit = lineDiags.find((d) => {
@@ -947,7 +980,7 @@ export class Renderer {
       const endCol = startCol + Math.max(1, d.length);
       return hoverCol >= startCol && hoverCol <= endCol;
     });
-    if (!hit) return;
+    if (!hit) return false;
 
     const ctx = this.ctx;
     ctx.save();
@@ -991,6 +1024,330 @@ export class Renderer {
 
     ctx.fillStyle = theme.get("foreground") ?? "#e6edf3";
     ctx.fillText(label, boxX + padX, boxY + boxH / 2 + 1, boxW - padX * 2);
+    ctx.restore();
+
+    return true;
+  }
+
+  _kindBadge(kind, theme) {
+    const map = {
+      function: { tag: "fn", color: theme.get("function") ?? "#82aaff" },
+      method: { tag: "m", color: theme.get("function") ?? "#82aaff" },
+      class: { tag: "cls", color: theme.get("type") ?? "#ffcb6b" },
+      type: { tag: "typ", color: theme.get("type") ?? "#ffcb6b" },
+      field: { tag: "fld", color: theme.get("string") ?? "#a3be8c" },
+      property: { tag: "prp", color: theme.get("string") ?? "#a3be8c" },
+      variable: { tag: "var", color: theme.get("accent") ?? "#3b82f6" },
+      const: { tag: "cst", color: theme.get("literal") ?? "#f78c6c" },
+      parameter: { tag: "arg", color: theme.get("accent") ?? "#3b82f6" },
+      module: { tag: "mod", color: theme.get("keyword") ?? "#c792ea" },
+      keyword: { tag: "kw", color: theme.get("keyword") ?? "#c792ea" },
+    };
+    return map[kind] ?? { tag: "•", color: theme.get("gutter") ?? "#888" };
+  }
+
+  _wrapText(ctx, text, maxWidth) {
+    const out = [];
+    for (const para of String(text).split("\n")) {
+      const words = para.split(/\s+/);
+      let line = "";
+      for (const word of words) {
+        const candidate = line ? `${line} ${word}` : word;
+        if (ctx.measureText(candidate).width <= maxWidth || !line) {
+          line = candidate;
+        } else {
+          out.push(line);
+          line = word;
+        }
+      }
+      out.push(line);
+    }
+    return out;
+  }
+
+  _drawHoverCard(w, h, doc, theme, info, uiState) {
+    const ctx = this.ctx;
+    const bottomPanelH = uiState.consoleOpen ? this.consoleHeight : 0;
+    const editorBottom = h - bottomPanelH;
+
+    const anchorX =
+      this.paddingWidth + (info.column - 1) * this.charWidth - doc.scrollX;
+    const anchorY =
+      this.topBarHeight +
+      this.paddingHeight +
+      (info.line - 1) * this.lineHeight -
+      doc.scrollY;
+
+    if (anchorY < this.topBarHeight - this.lineHeight || anchorY > editorBottom) {
+      return;
+    }
+
+    ctx.save();
+    const padX = 10;
+    const padY = 8;
+    const maxBoxW = Math.min(460, w - 24);
+    const badge = this._kindBadge(info.kind, theme);
+
+    ctx.font = `bold 12px ${this.fontFamily}`;
+    const badgeW = 28;
+    const sigTextW = ctx.measureText(info.signature).width;
+
+    ctx.font = `12px ${this.fontFamily}`;
+    const docLines = info.doc
+      ? this._wrapText(ctx, info.doc, maxBoxW - padX * 2)
+      : [];
+    const docMaxW = docLines.reduce(
+      (max, l) => Math.max(max, ctx.measureText(l).width),
+      0
+    );
+
+    const contentW = Math.max(badgeW + 8 + sigTextW, docMaxW);
+    const boxW = Math.min(maxBoxW, Math.max(150, contentW + padX * 2));
+    const headerH = 20;
+    const docLineH = 17;
+    const dividerH = docLines.length > 0 ? 10 : 0;
+    const boxH = padY * 2 + headerH + dividerH + docLines.length * docLineH;
+
+    const boxX = Math.max(8, Math.min(w - boxW - 8, anchorX));
+    let boxY = anchorY - boxH - 6;
+    if (boxY < this.topBarHeight + 4) {
+      boxY = anchorY + this.lineHeight + 6;
+    }
+    boxY = Math.max(this.topBarHeight + 4, Math.min(editorBottom - boxH - 4, boxY));
+
+    // Shadow, background, border
+    ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+    ctx.fillRect(boxX + 3, boxY + 3, boxW, boxH);
+
+    ctx.fillStyle = theme.get("topbarBg") ?? "#060911";
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+
+    ctx.strokeStyle = theme.get("border") ?? "rgba(255, 255, 255, 0.2)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+    // Kind badge
+    ctx.fillStyle = badge.color;
+    ctx.fillRect(boxX + padX, boxY + padY + 1, badgeW, 16);
+    ctx.font = `bold 10px ${this.fontFamily}`;
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#0b0f19";
+    ctx.fillText(badge.tag, boxX + padX + 4, boxY + padY + 9);
+
+    // Signature
+    ctx.font = `bold 12px ${this.fontFamily}`;
+    ctx.fillStyle = theme.get("foreground") ?? "#e6edf3";
+    ctx.fillText(
+      info.signature,
+      boxX + padX + badgeW + 8,
+      boxY + padY + 9,
+      boxW - padX * 2 - badgeW - 8
+    );
+
+    // Doc comment
+    if (docLines.length > 0) {
+      const divY = boxY + padY + headerH + 4;
+      ctx.fillStyle = theme.get("border") ?? "rgba(255, 255, 255, 0.12)";
+      ctx.fillRect(boxX + padX, divY, boxW - padX * 2, 1);
+
+      ctx.font = `12px ${this.fontFamily}`;
+      ctx.textBaseline = "top";
+      ctx.fillStyle = theme.get("gutter") ?? "rgba(230, 237, 243, 0.78)";
+      let dy = divY + 6;
+      for (const line of docLines) {
+        ctx.fillText(line, boxX + padX, dy, boxW - padX * 2);
+        dy += docLineH;
+      }
+    }
+
+    ctx.restore();
+  }
+
+  _drawCompletionMenu(w, h, doc, theme, mousePos, uiState) {
+    const menu = uiState.completionMenu;
+    if (!menu || menu.items.length === 0) return;
+
+    const ctx = this.ctx;
+    const bottomPanelH = uiState.consoleOpen ? this.consoleHeight : 0;
+    const editorBottom = h - bottomPanelH;
+
+    const visibleCount = Math.min(this.completionMaxVisible, menu.items.length);
+    const rowH = this.completionRowHeight;
+    const padY = 4;
+    const boxW = Math.min(340, w - 24);
+    const boxH = visibleCount * rowH + padY * 2;
+
+    const anchorCol = Math.max(0, (menu.replaceStartCol ?? doc.cursor.col + 1) - 1);
+    const caretX = this.paddingWidth + anchorCol * this.charWidth - doc.scrollX;
+    const caretY =
+      this.topBarHeight +
+      this.paddingHeight +
+      doc.cursor.line * this.lineHeight -
+      doc.scrollY;
+
+    const boxX = Math.max(8, Math.min(w - boxW - 8, caretX));
+    let boxY = caretY + this.lineHeight + 4;
+    if (boxY + boxH > editorBottom - 4) {
+      boxY = Math.max(this.topBarHeight + 4, caretY - boxH - 4);
+    }
+
+    this.completionBoxRect = { x: boxX, y: boxY, w: boxW, h: boxH };
+
+    ctx.save();
+
+    // Popup shadow, background & border
+    ctx.fillStyle = "rgba(0, 0, 0, 0.5)";
+    ctx.fillRect(boxX + 3, boxY + 3, boxW, boxH);
+
+    ctx.fillStyle = theme.get("topbarBg") ?? "#060911";
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+
+    ctx.strokeStyle = theme.get("accent") ?? "#3b82f6";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+    // Register popup backdrop hitbox first so rows pushed after it win clicks
+    this.uiHitboxes.push({
+      type: "completion_popup",
+      x: boxX,
+      y: boxY,
+      w: boxW,
+      h: boxH,
+    });
+
+    const hasScrollbar = menu.items.length > visibleCount;
+    const innerRight = boxX + boxW - (hasScrollbar ? 10 : 6);
+
+    ctx.textBaseline = "middle";
+
+    for (let row = 0; row < visibleCount; row++) {
+      const itemIdx = menu.scrollOffset + row;
+      const item = menu.items[itemIdx];
+      if (!item) break;
+
+      const ry = boxY + padY + row * rowH;
+      const isSelected = itemIdx === menu.selectedIndex;
+      const isHovered =
+        mousePos &&
+        mousePos.x >= boxX &&
+        mousePos.x <= boxX + boxW &&
+        mousePos.y >= ry &&
+        mousePos.y <= ry + rowH;
+
+      if (isSelected) {
+        ctx.fillStyle = theme.get("selection") ?? "rgba(59, 130, 246, 0.28)";
+        ctx.fillRect(boxX + 1, ry, boxW - 2, rowH);
+        ctx.fillStyle = theme.get("accent") ?? "#3b82f6";
+        ctx.fillRect(boxX + 1, ry, 2, rowH);
+      } else if (isHovered) {
+        ctx.fillStyle = theme.get("tabHoverBg") ?? "#161f33";
+        ctx.fillRect(boxX + 1, ry, boxW - 2, rowH);
+      }
+
+      // Kind badge
+      const badge = this._kindBadge(item.kind, theme);
+      const badgeX = boxX + 8;
+      const badgeW = 24;
+      ctx.fillStyle = badge.color;
+      ctx.fillRect(badgeX, ry + 5, badgeW, rowH - 10);
+
+      ctx.font = `bold 9px ${this.fontFamily}`;
+      ctx.fillStyle = "#0b0f19";
+      ctx.fillText(badge.tag, badgeX + 3, ry + rowH / 2 + 0.5);
+
+      // Label
+      const labelX = badgeX + badgeW + 8;
+      ctx.font = `${isSelected ? "bold " : ""}13px ${this.fontFamily}`;
+      ctx.fillStyle = theme.get("foreground") ?? "#e6edf3";
+      const labelW = ctx.measureText(item.label).width;
+      ctx.fillText(item.label, labelX, ry + rowH / 2 + 0.5);
+
+      // Right-aligned detail (type/signature)
+      if (item.detail) {
+        ctx.font = `11px ${this.fontFamily}`;
+        ctx.fillStyle = theme.get("gutter") ?? "rgba(255, 255, 255, 0.5)";
+        const maxDetailW = innerRight - (labelX + labelW + 12);
+        if (maxDetailW > 28) {
+          const detailW = Math.min(maxDetailW, ctx.measureText(item.detail).width);
+          ctx.fillText(
+            item.detail,
+            innerRight - detailW,
+            ry + rowH / 2 + 0.5,
+            maxDetailW
+          );
+        }
+      }
+
+      this.uiHitboxes.push({
+        type: "completion_item",
+        index: itemIdx,
+        x: boxX,
+        y: ry,
+        w: boxW,
+        h: rowH,
+      });
+    }
+
+    // Mini scrollbar thumb
+    if (hasScrollbar) {
+      const trackH = boxH - 8;
+      const thumbH = Math.max(18, (visibleCount / menu.items.length) * trackH);
+      const maxOffset = menu.items.length - visibleCount;
+      const thumbY =
+        boxY + 4 + (menu.scrollOffset / Math.max(1, maxOffset)) * (trackH - thumbH);
+      ctx.fillStyle = theme.get("border") ?? "rgba(255, 255, 255, 0.25)";
+      ctx.fillRect(boxX + boxW - 6, thumbY, 3, thumbH);
+    }
+
+    // Companion doc panel beside the popup for the selected item
+    const selectedItem = menu.items[menu.selectedIndex];
+    if (selectedItem?.doc) {
+      const docW = 260;
+      const padX = 10;
+      let docX = boxX + boxW + 6;
+      if (docX + docW > w - 8) {
+        docX = boxX - docW - 6;
+      }
+
+      if (docX >= 8) {
+        ctx.font = `12px ${this.fontFamily}`;
+        const lines = this._wrapText(ctx, selectedItem.doc, docW - padX * 2);
+        const docH = Math.max(46, 36 + lines.length * 17);
+        const docY = Math.max(
+          this.topBarHeight + 4,
+          Math.min(editorBottom - docH - 4, boxY)
+        );
+
+        ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+        ctx.fillRect(docX + 3, docY + 3, docW, docH);
+
+        ctx.fillStyle = theme.get("topbarBg") ?? "#060911";
+        ctx.fillRect(docX, docY, docW, docH);
+
+        ctx.strokeStyle = theme.get("border") ?? "rgba(255, 255, 255, 0.2)";
+        ctx.strokeRect(docX, docY, docW, docH);
+
+        ctx.font = `bold 12px ${this.fontFamily}`;
+        ctx.textBaseline = "top";
+        ctx.fillStyle = theme.get("foreground") ?? "#e6edf3";
+        const header = selectedItem.detail
+          ? `${selectedItem.label} ${selectedItem.detail}`
+          : selectedItem.label;
+        ctx.fillText(header, docX + padX, docY + 8, docW - padX * 2);
+
+        ctx.fillStyle = theme.get("border") ?? "rgba(255, 255, 255, 0.12)";
+        ctx.fillRect(docX + padX, docY + 26, docW - padX * 2, 1);
+
+        ctx.font = `12px ${this.fontFamily}`;
+        ctx.fillStyle = theme.get("gutter") ?? "rgba(230, 237, 243, 0.78)";
+        let ly = docY + 32;
+        for (const l of lines) {
+          ctx.fillText(l, docX + padX, ly, docW - padX * 2);
+          ly += 17;
+        }
+      }
+    }
+
     ctx.restore();
   }
 }

@@ -7,6 +7,7 @@ import { saveDocument, deleteDocument } from "./storage.js";
 import { analyze } from "./qed/core/analyzer.js";
 import { tokenize } from "./qed/core/lexer.js";
 import { Parser } from "./qed/core/parser.js";
+import { getHover, getCompletions } from "./qed/core/intellisense.js";
 
 export class Editor {
   constructor(canvas) {
@@ -41,6 +42,10 @@ export class Editor {
     this.diagnostics = [];
     this.analysisTimer = null;
 
+    this.hoverInfo = null;
+    this.hoverTimer = null;
+    this.completionMenu = null;
+
     this.worker = null;
     this.isRunning = false;
 
@@ -62,6 +67,8 @@ export class Editor {
   }
 
   switchDocument(id) {
+    this.closeCompletions(false);
+    this.clearHover(false);
     const doc = this.documents.get(id);
     if (!doc) return;
     if (this.renamingTabId && this.renamingTabId !== id) {
@@ -113,6 +120,26 @@ export class Editor {
       doc.insertText(normalized);
       this.onDocumentChanged(editLine);
       this.renderer.ensureVisibleCursor(doc, this.consoleOpen);
+
+      this.clearHover(false);
+
+      if (this.currentLang === "QED") {
+        const lastChar = normalized[normalized.length - 1];
+        const linePrefix = doc.lineAt(doc.cursor.line).content.slice(0, doc.cursor.col);
+
+        if (lastChar === ".") {
+          this.triggerCompletions(true);
+          return;
+        } else if (lastChar === '"' && /^\s*import\s+"$/.test(linePrefix)) {
+          this.triggerCompletions(true);
+          return;
+        } else if (/[a-zA-Z0-9_\u0370-\u03FF]/.test(lastChar)) {
+          this.triggerCompletions(false);
+          return;
+        } else {
+          this.closeCompletions(false);
+        }
+      }
     }
 
     this.resetCaretBlink();
@@ -131,6 +158,8 @@ export class Editor {
   }
 
   startRenameTab(id) {
+    this.closeCompletions(false);
+    this.clearHover(false);
     if (!this.documents.has(id)) return;
     this.switchDocument(id);
     this.renamingTabId = id;
@@ -227,6 +256,244 @@ export class Editor {
     this.syncMetadataAndStates(startLine);
     this.scheduleSave();
     this.scheduleAnalysis();
+  }
+
+  _getIntelliSenseOptions() {
+    return {
+      file: this.activeDoc?.id,
+      moduleLoader: this.createModuleLoader(),
+      availableFiles: [...this.documents.keys()],
+    };
+  }
+
+  // --- Hover Cards ---
+
+  clearHover(shouldRender = true) {
+    if (this.hoverTimer) {
+      clearTimeout(this.hoverTimer);
+      this.hoverTimer = null;
+    }
+    if (this.hoverInfo) {
+      this.hoverInfo = null;
+      if (shouldRender) this.render();
+    }
+  }
+
+  scheduleHover(x, y) {
+    if (
+      this.currentLang !== "QED" ||
+      !this.activeDoc ||
+      this.renamingTabId ||
+      this.completionMenu
+    ) {
+      this.clearHover();
+      return;
+    }
+
+    const r = this.renderer;
+    const h = this.canvas.height / r.dpr;
+    const editorBottom = this.consoleOpen ? h - r.consoleHeight : h;
+
+    if (y <= r.topBarHeight || y >= editorBottom || x < r.paddingWidth) {
+      this.clearHover();
+      return;
+    }
+
+    const doc = this.activeDoc;
+    const lineIdx = Math.floor(
+      (y - r.topBarHeight + doc.scrollY - r.paddingHeight) / r.lineHeight
+    );
+    const colIdx = Math.floor((x + doc.scrollX - r.paddingWidth) / r.charWidth);
+
+    if (lineIdx < 0 || lineIdx >= doc.getNbLines() || colIdx < 0) {
+      this.clearHover();
+      return;
+    }
+
+    const lineContent = doc.lineAt(lineIdx).content;
+    if (colIdx >= lineContent.length || /\s/.test(lineContent[colIdx])) {
+      this.clearHover();
+      return;
+    }
+
+    const line = lineIdx + 1;
+    const col = colIdx + 1;
+
+    // Keep existing card stable while the mouse moves within the same token span
+    if (
+      this.hoverInfo &&
+      this.hoverInfo.line === line &&
+      col >= this.hoverInfo.column &&
+      col < this.hoverInfo.column + this.hoverInfo.length
+    ) {
+      return;
+    }
+
+    if (this.hoverInfo) {
+      this.hoverInfo = null;
+      this.render();
+    }
+
+    if (this.hoverTimer) clearTimeout(this.hoverTimer);
+    const targetDoc = doc;
+    this.hoverTimer = setTimeout(() => {
+      this.hoverTimer = null;
+      if (this.activeDoc !== targetDoc || this.completionMenu) return;
+      const info = getHover(
+        targetDoc.getText(),
+        line,
+        col,
+        this._getIntelliSenseOptions()
+      );
+      if (info) {
+        this.hoverInfo = info;
+        this.render();
+      }
+    }, 180);
+  }
+
+  closeCompletions(shouldRender = true) {
+    if (!this.completionMenu) return;
+    this.completionMenu = null;
+    if (shouldRender) this.render();
+  }
+
+  triggerCompletions(manual = false) {
+    if (this.renamingTabId || this.currentLang !== "QED" || !this.activeDoc) {
+      this.closeCompletions();
+      return;
+    }
+
+    const doc = this.activeDoc;
+    const line = doc.cursor.line + 1;
+    const col = doc.cursor.col + 1;
+
+    const result = getCompletions(
+      doc.getText(),
+      line,
+      col,
+      this._getIntelliSenseOptions()
+    );
+
+    const prefixLen = result.replaceEndCol - result.replaceStartCol;
+    if (
+      !manual &&
+      result.triggerKind === "identifier" &&
+      prefixLen < (this.completionMenu ? 1 : 2)
+    ) {
+      this.closeCompletions();
+      return;
+    }
+
+    if (result.items.length === 0) {
+      this.closeCompletions();
+      return;
+    }
+
+    this.clearHover(false);
+    this.completionMenu = {
+      items: result.items,
+      selectedIndex: 0,
+      scrollOffset: 0,
+      replaceStartCol: result.replaceStartCol,
+      replaceEndCol: result.replaceEndCol,
+      line: doc.cursor.line,
+      triggerKind: result.triggerKind,
+    };
+    this.render();
+  }
+
+  refreshCompletionsIfOpen() {
+    if (!this.completionMenu || !this.activeDoc) return;
+    if (this.activeDoc.cursor.line !== this.completionMenu.line) {
+      this.closeCompletions();
+      return;
+    }
+    this.triggerCompletions(false);
+  }
+
+  moveCompletionSelection(delta) {
+    const menu = this.completionMenu;
+    if (!menu || menu.items.length === 0) return;
+
+    const count = menu.items.length;
+    menu.selectedIndex = (menu.selectedIndex + delta + count) % count;
+
+    const maxVisible = this.renderer.completionMaxVisible;
+    if (menu.selectedIndex < menu.scrollOffset) {
+      menu.scrollOffset = menu.selectedIndex;
+    } else if (menu.selectedIndex >= menu.scrollOffset + maxVisible) {
+      menu.scrollOffset = menu.selectedIndex - maxVisible + 1;
+    }
+    this.render();
+  }
+
+  scrollCompletions(deltaY) {
+    const menu = this.completionMenu;
+    if (!menu) return;
+    const maxOffset = Math.max(
+      0,
+      menu.items.length - this.renderer.completionMaxVisible
+    );
+    const step = deltaY > 0 ? 1 : -1;
+    menu.scrollOffset = Math.max(0, Math.min(maxOffset, menu.scrollOffset + step));
+    this.render();
+  }
+
+  acceptCompletion(index = null) {
+    const menu = this.completionMenu;
+    const doc = this.activeDoc;
+    if (!menu || !doc) return;
+
+    const idx = index ?? menu.selectedIndex;
+    const item = menu.items[idx];
+    this.completionMenu = null;
+    if (!item) {
+      this.render();
+      return;
+    }
+
+    const lineIdx = doc.cursor.line;
+    const startCol = Math.max(0, menu.replaceStartCol - 1);
+    const endCol = doc.cursor.col;
+    const lineText = doc.lineAt(lineIdx).content;
+    const nextChar = lineText[endCol] ?? "";
+
+    let textToInsert = item.insertText;
+    let moveCaretBack = 0;
+
+    if (
+      (item.kind === "function" || item.kind === "method") &&
+      item.detail.startsWith("(") &&
+      nextChar !== "("
+    ) {
+      textToInsert += "()";
+      if (!item.detail.startsWith("()")) {
+        moveCaretBack = 1;
+      }
+    }
+
+    if (endCol > startCol) {
+      doc.inSelection = true;
+      doc.selection = {
+        start: { line: lineIdx, col: startCol },
+        end: { line: lineIdx, col: endCol },
+      };
+      doc.setCursor(lineIdx, endCol);
+    } else {
+      doc.inSelection = false;
+    }
+
+    doc.insertText(textToInsert);
+    if (moveCaretBack > 0) {
+      doc.setCursor(doc.cursor.line, doc.cursor.col - moveCaretBack);
+    }
+
+    this.onDocumentChanged(lineIdx);
+    this.renderer.ensureVisibleCursor(doc, this.consoleOpen);
+    this.resetCaretBlink();
+    this.input?.syncCaretBounds?.();
+    this.render();
   }
 
   scheduleSave() {
@@ -532,6 +799,8 @@ export class Editor {
         diagnostics: this.diagnostics,
         isRunning: this.isRunning,
         compositionText: this.compositionText,
+        hoverInfo: this.hoverInfo,
+        completionMenu: this.completionMenu,
       },
     );
   }

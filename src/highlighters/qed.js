@@ -109,6 +109,10 @@ export class QedHighlighter extends Highlighter {
 
       // Line comment (//) & doc comment (///)
       if (ch === "/" && s[i + 1] === "/") {
+        if (s[i + 2] === "/") {
+          tokens.push({ val: s.slice(i), type: "docComment" });
+          break;
+        }
         tokens.push({ val: s.slice(i), type: "comment" });
         break;
       }

@@ -238,6 +238,7 @@ export class Parser {
         return { kind: "FuncDecl", identifier, hasParens, params, body, returnType, docComment };
     }
     parseVarDecl(isConst) {
+        const docComment = this.previous().docComment;
         const keyword = isConst ? "const" : "let";
         const name = this.consume(TokenType.IDENT, `Expected identifier after '${keyword}'.`);
         let typeAnnotation;
@@ -247,7 +248,7 @@ export class Parser {
         this.consume(TokenType.EQUAL, `Expected '=' after variable name in '${keyword}' declaration.`);
         const initializer = this.parseExpression();
         this.consume(TokenType.SEMICOLON, "Expected ';' after variable declaration.");
-        return { kind: "VarDecl", isConst, name, typeAnnotation, initializer };
+        return { kind: "VarDecl", docComment, isConst, name, typeAnnotation, initializer };
     }
     matchPrimitiveTypeToken() {
         return this.match(TokenType.TYPE_BIGINT, TokenType.TYPE_INT, TokenType.TYPE_FLOAT, TokenType.TYPE_DOUBLE, TokenType.TYPE_COMPLEX, TokenType.TYPE_BOOLEAN, TokenType.TYPE_STRING, TokenType.TYPE_VOID);

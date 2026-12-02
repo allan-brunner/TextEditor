@@ -35,17 +35,17 @@ function resolveDeadAccent(e) {
   const altGr = e.getModifierState("AltGraph") || (e.ctrlKey && e.altKey);
   switch (e.code) {
     // Swiss QWERTZ (ch / ch-fr / ch-de)
-    case "Equal":        return altGr ? "~" : e.shiftKey ? "`" : "^";
+    case "Equal": return altGr ? "~" : e.shiftKey ? "`" : "^";
     case "BracketRight": return "¨";
-    case "Minus":        return altGr ? "´" : null;
+    case "Minus": return altGr ? "´" : null;
     // French AZERTY / US-International fallbacks
-    case "BracketLeft":  return e.shiftKey ? "¨" : "^";
-    case "Backquote":    return e.shiftKey ? "~" : "`";
-    case "Quote":        return e.shiftKey ? "¨" : "´";
-    case "Digit2":       return altGr ? "~" : null;
-    case "Digit6":       return e.shiftKey ? "^" : null;
-    case "Digit7":       return altGr ? "`" : null;
-    default:             return null;
+    case "BracketLeft": return e.shiftKey ? "¨" : "^";
+    case "Backquote": return e.shiftKey ? "~" : "`";
+    case "Quote": return e.shiftKey ? "¨" : "´";
+    case "Digit2": return altGr ? "~" : null;
+    case "Digit6": return e.shiftKey ? "^" : null;
+    case "Digit7": return altGr ? "`" : null;
+    default: return null;
   }
 }
 
@@ -82,6 +82,7 @@ export class InputController {
     });
     this.canvas.addEventListener("mouseleave", () => {
       this.editor.mousePos = null;
+      this.editor.clearHover(false);
       this.editor.render();
     });
   }
@@ -166,7 +167,7 @@ export class InputController {
 
   onMouseDown(e) {
     this.canvas.focus();
-    
+
     if (this.pendingDeadKey) {
       this.pendingDeadKey = null;
       this.editor.setCompositionText("");
@@ -182,6 +183,18 @@ export class InputController {
       this.draggingText = false;
       this.draggingRename = false;
       this.resizingConsole = false;
+
+      if (hit.type === "completion_item") {
+        this.editor.acceptCompletion(hit.index);
+        this.syncCaretBounds();
+        return;
+      }
+      if (hit.type === "completion_popup") {
+        return;
+      }
+
+      this.editor.closeCompletions(false);
+      this.editor.clearHover(false);
 
       if (hit.type === "resize_console") {
         this.resizingConsole = true;
@@ -349,6 +362,7 @@ export class InputController {
     }
 
     if (e.buttons !== 1 || !this.draggingText) {
+      this.editor.scheduleHover(x, y);
       this.editor.render();
       return;
     }
@@ -372,9 +386,24 @@ export class InputController {
     e.preventDefault();
     const rect = this.canvas.getBoundingClientRect();
     const y = e.clientY - rect.top;
+    const x = e.clientX - rect.left;
     const ctrl = e.ctrlKey || e.metaKey;
     const renderer = this.editor.renderer;
     const canvasH = this.canvas.height / renderer.dpr;
+
+    this.editor.clearHover(false);
+    const box = this.editor.renderer.completionBoxRect;
+    if (
+      this.editor.completionMenu &&
+      box &&
+      x >= box.x &&
+      x <= box.x + box.w &&
+      y >= box.y &&
+      y <= box.y + box.h
+    ) {
+      this.editor.scrollCompletions(e.deltaY);
+      return;
+    }
 
     if (this.editor.consoleOpen && y >= canvasH - renderer.consoleHeight) {
       if (ctrl) {
@@ -511,6 +540,45 @@ export class InputController {
     let textChanged = false;
     let editLine = doc.cursor.line;
 
+    if (!isRenaming && ctrl && (e.code === "Space" || e.key === " ")) {
+      e.preventDefault();
+      this.editor.triggerCompletions(true);
+      return;
+    }
+
+    if (!isRenaming && this.editor.completionMenu) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        this.editor.moveCompletionSelection(1);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        this.editor.moveCompletionSelection(-1);
+        return;
+      }
+      if (e.key === "PageDown") {
+        e.preventDefault();
+        this.editor.moveCompletionSelection(5);
+        return;
+      }
+      if (e.key === "PageUp") {
+        e.preventDefault();
+        this.editor.moveCompletionSelection(-5);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        this.editor.acceptCompletion();
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        this.editor.closeCompletions();
+        return;
+      }
+    }
+
     switch (e.key) {
       case "ArrowRight":
         e.preventDefault();
@@ -607,6 +675,14 @@ export class InputController {
     if (!isRenaming) {
       if (textChanged) {
         this.editor.onDocumentChanged(editLine);
+      }
+      this.editor.clearHover(false);
+      if (e.key === "Backspace" || e.key === "Delete") {
+        this.editor.refreshCompletionsIfOpen();
+      } else if (
+        ["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(e.key)
+      ) {
+        this.editor.closeCompletions(false);
       }
       this.editor.renderer.ensureVisibleCursor(doc, this.editor.consoleOpen);
     }

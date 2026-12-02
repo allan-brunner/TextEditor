@@ -13,6 +13,10 @@ This project implements a custom text model, rendering pipeline, undo/redo syste
 - Syntax highlighting (modular highlighter system)
 - Theme support
 - IndexedDB autosave
+- Multi-file tabs
+- Console & Interpreter for QED lang
+- QED Syntax errors highlighting
+- QED Intellisense
 
 ## Architecture
 The editor is structured into clear layers:
@@ -30,9 +34,10 @@ This project was built to deeply understand:
 - Rendering performance and trade-offs
 - Editor state management
 - Modular architecture design
+- Code editor features
 
 ## Current scope
 This version focuses on core editor mechanics.  
-It does not include multi-file tabs, search/replace, or large-file optimization.
+It does not include search/replace, or large-file optimization.
 
 **Status: v1.0 - Core editor complete**
