@@ -81,6 +81,8 @@ function scan(state) {
             return tailCall(() => scan(emit(state, TokenType.BACKSLASH, "\\")));
         case "^":
             return tailCall(() => scan(emit(state, TokenType.CARET, "^")));
+        case "±":
+            return tailCall(() => scan(emit(state, TokenType.WITHIN, "±")));
         // Multi-characters
         case "-":
             return tailCall(() => nextCh === ">"

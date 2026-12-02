@@ -27,6 +27,7 @@ export class QedHighlighter extends Highlighter {
       "inter",
       "union",
       "in",
+      "within",
       "super",
     ]);
     this.types = new Set([

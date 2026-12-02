@@ -49,6 +49,7 @@ export var TokenType;
     TokenType["INTER"] = "INTER";
     TokenType["UNION"] = "UNION";
     TokenType["IN"] = "IN";
+    TokenType["WITHIN"] = "WITHIN";
     // Declaration & control-flow keywords
     TokenType["IMPORT"] = "IMPORT";
     TokenType["CLASS"] = "CLASS";
@@ -103,6 +104,7 @@ export const KEYWORDS = new Map(Object.entries({
     inter: TokenType.INTER,
     union: TokenType.UNION,
     in: TokenType.IN,
+    within: TokenType.WITHIN,
     // Keywords
     import: TokenType.IMPORT,
     class: TokenType.CLASS,

@@ -891,25 +891,35 @@ export function execBinary(op, a, b, loc) {
     }
     throw new RuntimeError(`Operator '${OpCode[op]}' not supported for '${a.kind}' and '${b.kind}'.`, loc);
 }
-function approxScalarEqual(a, b) {
+function approxScalarEqual(a, b, eps = APPROX_EPSILON) {
+    if (a.kind === "BigInt" && b.kind === "BigInt") {
+        const diff = a.value >= b.value ? a.value - b.value : b.value - a.value;
+        return Number(diff) <= eps;
+    }
     const ca = asComplex(a);
     const cb = asComplex(b);
-    return Math.hypot(ca.re - cb.re, ca.im - cb.im) <= APPROX_EPSILON;
+    return Math.hypot(ca.re - cb.re, ca.im - cb.im) <= eps;
+}
+export function execApproxEqual(a, b, tol, loc) {
+    if (Number.isNaN(tol) || tol < 0) {
+        throw new RuntimeError(`Tolerance for '~=' must be non-negative, got ${tol}.`, loc);
+    }
+    if (isNumVal(a) && isNumVal(b))
+        return approxScalarEqual(a, b, tol);
+    if (a.kind === "Vector" && b.kind === "Vector") {
+        return (a.data.length === b.data.length &&
+            a.data.every((x, i) => approxScalarEqual(x, b.data[i], tol)));
+    }
+    if (a.kind === "Matrix" && b.kind === "Matrix") {
+        return (a.rows === b.rows &&
+            a.cols === b.cols &&
+            a.data.every((x, i) => approxScalarEqual(x, b.data[i], tol)));
+    }
+    throw new RuntimeError(`Cannot apply '~=' to '${a.kind}' and '${b.kind}'.`, loc);
 }
 export function execCompare(op, a, b, loc) {
     if (op === OpCode.APPROX_EQ) {
-        if (isNumVal(a) && isNumVal(b))
-            return approxScalarEqual(a, b);
-        if (a.kind === "Vector" && b.kind === "Vector") {
-            return (a.data.length === b.data.length &&
-                a.data.every((x, i) => approxScalarEqual(x, b.data[i])));
-        }
-        if (a.kind === "Matrix" && b.kind === "Matrix") {
-            return (a.rows === b.rows &&
-                a.cols === b.cols &&
-                a.data.every((x, i) => approxScalarEqual(x, b.data[i])));
-        }
-        throw new RuntimeError(`Cannot apply '~=' to '${a.kind}' and '${b.kind}'.`, loc);
+        return execApproxEqual(a, b, APPROX_EPSILON, loc);
     }
     if (op === OpCode.EQ)
         return valuesEqual(a, b);

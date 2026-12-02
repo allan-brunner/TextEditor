@@ -503,7 +503,14 @@ export class Parser {
                 this.advance();
             const nextMinPrec = op.rightAssoc ? Precedence.UNARY : op.prec + 1;
             const right = this.parsePrecedence(nextMinPrec);
-            left = { kind: "Binary", left, operator: op.token, right };
+            if (op.token.type === TokenType.TILDE_EQUAL && this.match(TokenType.WITHIN)) {
+                const withinToken = this.previous();
+                const tolerance = this.parsePrecedence(Precedence.ORDER);
+                left = { kind: "ApproxEqual", left, operator: op.token, right, withinToken, tolerance };
+            }
+            else {
+                left = { kind: "Binary", left, operator: op.token, right };
+            }
         }
         return left;
     }

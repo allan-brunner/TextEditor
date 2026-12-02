@@ -1,10 +1,10 @@
 export const QED_TUTORIALS = [
-    {
-        id: "01_basics.qed",
-        badge: "01",
-        title: "Basics, Numerics & Math",
-        subtitle: "let/const, BigInt !, Complex, 2π, ~=, print",
-        content: `// ============================================================
+  {
+    id: "01_basics.qed",
+    badge: "01",
+    title: "Basics, Numerics & Math",
+    subtitle: "let/const, BigInt !, Complex, 2π, ~=, print",
+    content: `// ============================================================
 // Lesson 1: Basics, Numerics & Math
 // Click "▶ Run" (top right) to execute, or hover any symbol!
 // ============================================================
@@ -35,6 +35,8 @@ let circ = 2π * r;
 println("circle area = " + area + ", circ = " + circ);
 println("sin(π) ~= 0 -> " + (sin(π) ~= 0));
 println("1/10 + 2/10 ~= 3/10 -> " + ((1 / 10 + 2 / 10) ~= (3 / 10)));
+println("2.0001 ~= 2 within 1e-4 -> " + (2.0001 ~= 2 within 1e-4));
+println("2.0001 ~= 2 ± 1e-4 -> " + (2.0001 ~= 2 ± 1e-4));
 
 // print writes without a newline; println adds one
 print("Step ");
@@ -45,13 +47,13 @@ println(" complete!");
 // 1. Hover over \`greeting\`, \`z\`, \`abs\`, or \`π\` to inspect their docs.
 // 2. Type \`z.\` below to explore Complex properties with autocomplete.
 `,
-    },
-    {
-        id: "02_control_flow.qed",
-        badge: "02",
-        title: "Expressions, Loops & Match",
-        subtitle: "blocks, if/=>, break <value> -> T?, match",
-        content: `// ============================================================
+  },
+  {
+    id: "02_control_flow.qed",
+    badge: "02",
+    title: "Expressions, Loops & Match",
+    subtitle: "blocks, if/=>, break <value> -> T?, match",
+    content: `// ============================================================
 // Lesson 2: Expressions, Control Flow & Optionals
 // Blocks, if, loops, and match all evaluate to typed values.
 // ============================================================
@@ -97,13 +99,13 @@ for x in [0 to 4] {
 // TRY IT:
 // Remove 12 from \`nums\` and run again to see \`unwrapOr(-1)\` kick in.
 `,
-    },
-    {
-        id: "03_functions.qed",
-        badge: "03",
-        title: "Functions, Overloading & Closures",
-        subtitle: ": Void hoisting, =>, overloads, closures",
-        content: `// ============================================================
+  },
+  {
+    id: "03_functions.qed",
+    badge: "03",
+    title: "Functions, Overloading & Closures",
+    subtitle: ": Void hoisting, =>, overloads, closures",
+    content: `// ============================================================
 // Lesson 3: Functions, Overloading, Closures & Doc Comments
 // ============================================================
 
@@ -150,13 +152,13 @@ println("counter: " + counter() + ", " + counter() + ", " + counter());
 // TRY IT:
 // Hover over \`phi\`, \`banner\`, or \`area(3)\` to read their /// doc cards!
 `,
-    },
-    {
-        id: "04_linalg_collections.qed",
-        badge: "04",
-        title: "Linear Algebra & Collections",
-        subtitle: "Vector, Matrix, cross, .det/.inv, Set, Map, Heap",
-        content: `// ============================================================
+  },
+  {
+    id: "04_linalg_collections.qed",
+    badge: "04",
+    title: "Linear Algebra & Collections",
+    subtitle: "Vector, Matrix, cross, .det/.inv, Set, Map, Heap",
+    content: `// ============================================================
 // Lesson 4: Linear Algebra & Collections
 // ============================================================
 
@@ -198,13 +200,13 @@ println("sorted via Heap = " + pq.toList());
 // TRY IT:
 // Type \`A.\` or \`pq.\` below (or press Ctrl+Space) to see all members.
 `,
-    },
-    {
-        id: "05_classes.qed",
-        badge: "05",
-        title: "Classes, Inheritance & super",
-        subtitle: "inherits, multiple init, super, overrides",
-        content: `// ============================================================
+  },
+  {
+    id: "05_classes.qed",
+    badge: "05",
+    title: "Classes, Inheritance & super",
+    subtitle: "inherits, multiple init, super, overrides",
+    content: `// ============================================================
 // Lesson 5: Classes, Inheritance, Overloading & super
 // ============================================================
 
@@ -271,5 +273,5 @@ for s in shapes {
 // Add a \`class Square inherits Rect\` with \`func init(side: Double)\`
 // calling \`super.init(side, side)\`, and append \`Square(5.0)\` to \`shapes\`!
 `,
-    },
+  },
 ];

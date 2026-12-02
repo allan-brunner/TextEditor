@@ -49,47 +49,48 @@ export var OpCode;
     OpCode[OpCode["EQ"] = 33] = "EQ";
     OpCode[OpCode["NEQ"] = 34] = "NEQ";
     OpCode[OpCode["APPROX_EQ"] = 35] = "APPROX_EQ";
-    OpCode[OpCode["LT"] = 36] = "LT";
-    OpCode[OpCode["LE"] = 37] = "LE";
-    OpCode[OpCode["GT"] = 38] = "GT";
-    OpCode[OpCode["GE"] = 39] = "GE";
-    OpCode[OpCode["IN"] = 40] = "IN";
-    OpCode[OpCode["UNION"] = 41] = "UNION";
-    OpCode[OpCode["INTER"] = 42] = "INTER";
-    OpCode[OpCode["SET_DIFF"] = 43] = "SET_DIFF";
+    OpCode[OpCode["APPROX_EQ_TOL"] = 36] = "APPROX_EQ_TOL";
+    OpCode[OpCode["LT"] = 37] = "LT";
+    OpCode[OpCode["LE"] = 38] = "LE";
+    OpCode[OpCode["GT"] = 39] = "GT";
+    OpCode[OpCode["GE"] = 40] = "GE";
+    OpCode[OpCode["IN"] = 41] = "IN";
+    OpCode[OpCode["UNION"] = 42] = "UNION";
+    OpCode[OpCode["INTER"] = 43] = "INTER";
+    OpCode[OpCode["SET_DIFF"] = 44] = "SET_DIFF";
     // Numeric coercion
-    OpCode[OpCode["CAST_NUM"] = 44] = "CAST_NUM";
+    OpCode[OpCode["CAST_NUM"] = 45] = "CAST_NUM";
     // Control flow
-    OpCode[OpCode["JUMP"] = 45] = "JUMP";
-    OpCode[OpCode["JUMP_IF_FALSE"] = 46] = "JUMP_IF_FALSE";
-    OpCode[OpCode["JUMP_IF_TRUE"] = 47] = "JUMP_IF_TRUE";
-    OpCode[OpCode["LOOP"] = 48] = "LOOP";
+    OpCode[OpCode["JUMP"] = 46] = "JUMP";
+    OpCode[OpCode["JUMP_IF_FALSE"] = 47] = "JUMP_IF_FALSE";
+    OpCode[OpCode["JUMP_IF_TRUE"] = 48] = "JUMP_IF_TRUE";
+    OpCode[OpCode["LOOP"] = 49] = "LOOP";
     // Collections, vectors and matrices
-    OpCode[OpCode["BUILD_LIST"] = 49] = "BUILD_LIST";
-    OpCode[OpCode["BUILD_RANGE"] = 50] = "BUILD_RANGE";
-    OpCode[OpCode["BUILD_SET"] = 51] = "BUILD_SET";
-    OpCode[OpCode["BUILD_MAP"] = 52] = "BUILD_MAP";
-    OpCode[OpCode["BUILD_VEC"] = 53] = "BUILD_VEC";
-    OpCode[OpCode["BUILD_MAT"] = 54] = "BUILD_MAT";
-    OpCode[OpCode["INDEX_GET"] = 55] = "INDEX_GET";
-    OpCode[OpCode["INDEX_SET"] = 56] = "INDEX_SET";
-    OpCode[OpCode["SLICE"] = 57] = "SLICE";
-    OpCode[OpCode["ITER_INIT"] = 58] = "ITER_INIT";
-    OpCode[OpCode["ITER_NEXT"] = 59] = "ITER_NEXT";
+    OpCode[OpCode["BUILD_LIST"] = 50] = "BUILD_LIST";
+    OpCode[OpCode["BUILD_RANGE"] = 51] = "BUILD_RANGE";
+    OpCode[OpCode["BUILD_SET"] = 52] = "BUILD_SET";
+    OpCode[OpCode["BUILD_MAP"] = 53] = "BUILD_MAP";
+    OpCode[OpCode["BUILD_VEC"] = 54] = "BUILD_VEC";
+    OpCode[OpCode["BUILD_MAT"] = 55] = "BUILD_MAT";
+    OpCode[OpCode["INDEX_GET"] = 56] = "INDEX_GET";
+    OpCode[OpCode["INDEX_SET"] = 57] = "INDEX_SET";
+    OpCode[OpCode["SLICE"] = 58] = "SLICE";
+    OpCode[OpCode["ITER_INIT"] = 59] = "ITER_INIT";
+    OpCode[OpCode["ITER_NEXT"] = 60] = "ITER_NEXT";
     // Functions and classes
-    OpCode[OpCode["CLOSURE"] = 60] = "CLOSURE";
-    OpCode[OpCode["CALL"] = 61] = "CALL";
-    OpCode[OpCode["RETURN"] = 62] = "RETURN";
-    OpCode[OpCode["CLASS"] = 63] = "CLASS";
-    OpCode[OpCode["INHERIT"] = 64] = "INHERIT";
-    OpCode[OpCode["METHOD"] = 65] = "METHOD";
-    OpCode[OpCode["FIELD_INIT"] = 66] = "FIELD_INIT";
-    OpCode[OpCode["GET_PROP"] = 67] = "GET_PROP";
-    OpCode[OpCode["SET_PROP"] = 68] = "SET_PROP";
-    OpCode[OpCode["GET_SUPER"] = 69] = "GET_SUPER";
-    OpCode[OpCode["CONSTRUCT"] = 70] = "CONSTRUCT";
-    OpCode[OpCode["INVOKE"] = 71] = "INVOKE";
-    OpCode[OpCode["IMPORT_BUILTIN"] = 72] = "IMPORT_BUILTIN";
+    OpCode[OpCode["CLOSURE"] = 61] = "CLOSURE";
+    OpCode[OpCode["CALL"] = 62] = "CALL";
+    OpCode[OpCode["RETURN"] = 63] = "RETURN";
+    OpCode[OpCode["CLASS"] = 64] = "CLASS";
+    OpCode[OpCode["INHERIT"] = 65] = "INHERIT";
+    OpCode[OpCode["METHOD"] = 66] = "METHOD";
+    OpCode[OpCode["FIELD_INIT"] = 67] = "FIELD_INIT";
+    OpCode[OpCode["GET_PROP"] = 68] = "GET_PROP";
+    OpCode[OpCode["SET_PROP"] = 69] = "SET_PROP";
+    OpCode[OpCode["GET_SUPER"] = 70] = "GET_SUPER";
+    OpCode[OpCode["CONSTRUCT"] = 71] = "CONSTRUCT";
+    OpCode[OpCode["INVOKE"] = 72] = "INVOKE";
+    OpCode[OpCode["IMPORT_BUILTIN"] = 73] = "IMPORT_BUILTIN";
 })(OpCode || (OpCode = {}));
 export const OPCODE_INFO = {
     [OpCode.CONST]: { name: "CONST", operands: "const16" },
@@ -128,6 +129,7 @@ export const OPCODE_INFO = {
     [OpCode.EQ]: { name: "EQ", operands: "none" },
     [OpCode.NEQ]: { name: "NEQ", operands: "none" },
     [OpCode.APPROX_EQ]: { name: "APPROX_EQ", operands: "none" },
+    [OpCode.APPROX_EQ_TOL]: { name: "APPROX_EQ_TOL", operands: "none" },
     [OpCode.LT]: { name: "LT", operands: "none" },
     [OpCode.LE]: { name: "LE", operands: "none" },
     [OpCode.GT]: { name: "GT", operands: "none" },

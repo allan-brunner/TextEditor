@@ -1,5 +1,5 @@
 import { NO_LOC, OpCode } from "./bytecode.js";
-import { RuntimeError, asBigInt, asIndex, asNumber, castNumeric, coerceToKind, commonNumericKind, execBinary, execCompare, execFactorial, negateValue, toIterableItems, valueKey, valueToString, } from "./ops.js";
+import { RuntimeError, asBigInt, asIndex, asNumber, castNumeric, coerceToKind, commonNumericKind, execBinary, execCompare, execFactorial, isNumVal, negateValue, toIterableItems, valueKey, valueToString, execApproxEqual, } from "./ops.js";
 import { getBuiltinProp, loadBuiltinModule, registerCollectionConstructors } from "./stdlib.js";
 import { V } from "./value.js";
 export { RuntimeError, valueToString };
@@ -242,6 +242,16 @@ export class VM {
                     const b = this.pop(loc);
                     const a = this.pop(loc);
                     this.stack.push(V.bool(execCompare(op, a, b, loc)));
+                    break;
+                }
+                case OpCode.APPROX_EQ_TOL: {
+                    const tolVal = this.pop(loc);
+                    const b = this.pop(loc);
+                    const a = this.pop(loc);
+                    if (!isNumVal(tolVal) || tolVal.kind === "Complex") {
+                        throw new RuntimeError(`Tolerance for '~=' must be a real number, got '${tolVal.kind}'.`, loc);
+                    }
+                    this.stack.push(V.bool(execApproxEqual(a, b, asNumber(tolVal), loc)));
                     break;
                 }
                 case OpCode.BUILD_LIST: {
