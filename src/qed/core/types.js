@@ -22,6 +22,9 @@ export function isOrderedNumeric(t) {
  * without emitting a CAST_NUM conversion.
  */
 export function isRepresentationSubtype(source, target, isSubclass) {
+    if (target.kind === "Any") {
+        return !(source.kind === "Primitive" && source.name === "Void");
+    }
     if (source.kind === "Primitive" && source.name === "Never")
         return true;
     if (typeEquals(source, target))

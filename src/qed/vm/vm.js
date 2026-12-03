@@ -3,6 +3,14 @@ import { RuntimeError, asBigInt, asIndex, asNumber, castNumeric, coerceToKind, c
 import { getBuiltinProp, loadBuiltinModule, registerCollectionConstructors, registerBuiltinErrors } from "./stdlib.js";
 import { V } from "./value.js";
 export { RuntimeError, valueToString };
+class VMThrownValue {
+    value;
+    loc;
+    constructor(value, loc) {
+        this.value = value;
+        this.loc = loc;
+    }
+}
 export class VM {
     stack = [];
     frames = [];
@@ -11,6 +19,8 @@ export class VM {
     maxSteps;
     maxCallDepth;
     handlers = [];
+    steps = 0;
+    invokeBound = (callee, args, loc) => this.invokeCallback(callee, args, loc);
     constructor(options = {}) {
         this.stdout = options.stdout ?? ((text) => console.log(text));
         this.maxSteps = options.maxSteps ?? 1_000_000;
@@ -21,15 +31,9 @@ export class VM {
     getGlobal(name) {
         return this.globals.get(name);
     }
-    run(proto) {
-        this.stack.length = 0;
-        this.frames.length = 0;
-        this.handlers.length = 0;
-        const rootClosure = { kind: "Function", proto, upvalues: [] };
-        this.pushCallFrame(rootClosure, [], NO_LOC);
-        let frame = this.frames[0];
+    execLoop(stopFrameDepth, stopHandlerDepth) {
+        let frame = this.frames[this.frames.length - 1];
         let chunk = frame.closure.proto.chunk;
-        let steps = 0;
         const syncFrame = () => {
             frame = this.frames[this.frames.length - 1];
             chunk = frame.closure.proto.chunk;
@@ -56,10 +60,10 @@ export class VM {
             }
             return c.value;
         };
-        while (this.frames.length > 0) {
+        while (this.frames.length > stopFrameDepth) {
             if (frame.ip >= chunk.code.length)
                 return V.void;
-            if (++steps > this.maxSteps) {
+            if (++this.steps > this.maxSteps) {
                 throw new RuntimeError(`Execution exceeded limit of ${this.maxSteps} instructions.`, chunk.locationAt(frame.ip), "Fatal");
             }
             const opOffset = frame.ip;
@@ -210,7 +214,7 @@ export class VM {
                     }
                     case OpCode.THROW: {
                         const errVal = this.pop(loc);
-                        this.throwValue(errVal, loc, syncFrame);
+                        this.throwValue(errVal, loc, stopHandlerDepth, syncFrame);
                         break;
                     }
                     case OpCode.IS_INSTANCE: {
@@ -460,7 +464,7 @@ export class VM {
                                 break;
                             }
                         }
-                        this.stack.push(getBuiltinProp(obj, prop, loc));
+                        this.stack.push(getBuiltinProp(obj, prop, loc, this.invokeBound));
                         break;
                     }
                     case OpCode.SET_PROP: {
@@ -524,10 +528,11 @@ export class VM {
                             this.handlers.pop();
                         }
                         this.stack.length = finished.stackBase;
-                        if (this.frames.length === 0)
-                            return result;
+                        const finalVal = finished.returnOverride ?? cloneValue(result);
+                        if (this.frames.length === stopFrameDepth)
+                            return finalVal;
                         if (!finished.discardReturn) {
-                            this.stack.push(finished.returnOverride ?? cloneValue(result));
+                            this.stack.push(finalVal);
                         }
                         syncFrame();
                         break;
@@ -537,17 +542,36 @@ export class VM {
                 }
             }
             catch (err) {
-                if (err instanceof RuntimeError &&
-                    err.errorKind !== "Fatal" &&
-                    this.handlers.length > 0) {
-                    const errObj = this.makeBuiltinErrorInstance(err.errorKind, err.detail);
-                    this.throwValue(errObj, err.loc, syncFrame);
+                if (err instanceof VMThrownValue) {
+                    if (this.handlers.length <= stopHandlerDepth)
+                        throw err;
+                    this.throwValue(err.value, err.loc, stopHandlerDepth, syncFrame);
                     continue;
+                }
+                if (err instanceof RuntimeError && err.errorKind !== "Fatal") {
+                    if (this.handlers.length > stopHandlerDepth) {
+                        const errObj = this.makeBuiltinErrorInstance(err.errorKind, err.detail);
+                        this.throwValue(errObj, err.loc, stopHandlerDepth, syncFrame);
+                        continue;
+                    }
+                    if (stopHandlerDepth > 0 && this.handlers.length > 0) {
+                        const errObj = this.makeBuiltinErrorInstance(err.errorKind, err.detail);
+                        throw new VMThrownValue(errObj, err.loc);
+                    }
                 }
                 throw err;
             }
         }
         return V.void;
+    }
+    run(proto) {
+        this.steps = 0;
+        this.stack.length = 0;
+        this.frames.length = 0;
+        this.handlers.length = 0;
+        const rootClosure = { kind: "Function", proto, upvalues: [] };
+        this.pushCallFrame(rootClosure, [], NO_LOC);
+        return this.execLoop(0, 0);
     }
     pop(loc) {
         const v = this.stack.pop();
@@ -777,8 +801,11 @@ export class VM {
             fields: new Map([["message", V.str(message)]]),
         };
     }
-    throwValue(errVal, loc, syncFrame) {
-        if (this.handlers.length === 0) {
+    throwValue(errVal, loc, stopHandlerDepth, syncFrame) {
+        if (this.handlers.length <= stopHandlerDepth) {
+            if (stopHandlerDepth > 0) {
+                throw new VMThrownValue(errVal, loc);
+            }
             const detail = valueToString(errVal);
             throw new RuntimeError(`Uncaught ${detail}`, loc, "Fatal");
         }
@@ -788,5 +815,34 @@ export class VM {
         syncFrame();
         this.frames[this.frames.length - 1].ip = handler.catchIp;
         this.stack.push(errVal);
+    }
+    invokeCallback(callee, args, loc) {
+        if (callee.kind === "NativeFunc") {
+            return callee.fn(args);
+        }
+        const savedFrameDepth = this.frames.length;
+        const savedHandlerDepth = this.handlers.length;
+        const savedStackLen = this.stack.length;
+        try {
+            if (callee.kind === "Function") {
+                this.pushCallFrame(callee, args.map(cloneValue), loc, { stackBase: savedStackLen });
+            }
+            else if (callee.kind === "BoundMethod") {
+                if (callee.method.kind !== "Function") {
+                    throw new RuntimeError("Corrupt BoundMethod.", loc, "Fatal");
+                }
+                this.pushCallFrame(callee.method, [callee.receiver, ...args.map(cloneValue)], loc, { stackBase: savedStackLen });
+            }
+            else {
+                throw new RuntimeError(`Cannot call value of type '${callee.kind}'.`, loc, "Fatal");
+            }
+            return this.execLoop(savedFrameDepth, savedHandlerDepth);
+        }
+        catch (err) {
+            this.frames.length = savedFrameDepth;
+            this.handlers.length = savedHandlerDepth;
+            this.stack.length = savedStackLen;
+            throw err;
+        }
     }
 }

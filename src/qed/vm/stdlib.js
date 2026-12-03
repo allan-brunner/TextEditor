@@ -1,11 +1,22 @@
 import { Chunk, NO_LOC, OpCode } from "./bytecode.js";
-import { RuntimeError, asBigInt, asIndex, asNumber, dotProduct, execBinaryScalar, heapPop, heapPush, heapToSortedList, isNumVal, matDeterminant, matInverse, matTrace, matTranspose, toIterableItems, valueKey, valueToString, valuesEqual, zeroOfKind, cloneValue, } from "./ops.js";
+import { RuntimeError, asBigInt, asIndex, asNumber, dotProduct, execBinaryScalar, heapPop, heapPush, heapToSortedList, isNumVal, matDeterminant, matInverse, matTrace, matTranspose, toIterableItems, valueKey, valueToString, valuesEqual, zeroOfKind, cloneValue, commonNumericKind, compareOrdered, } from "./ops.js";
 import { V } from "./value.js";
 const native = (name, fn) => ({
     kind: "NativeFunc",
     name,
     fn,
 });
+function callFn(invoke, fn, args, loc) {
+    if (!invoke)
+        throw new RuntimeError("VM callback invocation unavailable.", loc, "Fatal");
+    return invoke(fn, args, loc);
+}
+function asBoolResult(v, loc) {
+    if (v.kind !== "Boolean") {
+        throw new RuntimeError(`Expected Boolean predicate result, got '${v.kind}'.`, loc, "ValueError");
+    }
+    return v.value;
+}
 function numArg(v, loc) {
     if (!v || !isNumVal(v))
         throw new RuntimeError("Expected numeric argument.", loc);
@@ -192,7 +203,7 @@ export function loadBuiltinModule(name, globals, stdout, loc) {
             throw new RuntimeError(`Unknown built-in module '${name}'.`, loc);
     }
 }
-export function getBuiltinProp(obj, prop, loc) {
+export function getBuiltinProp(obj, prop, loc, invoke) {
     // Optional<T> operations work on both None and any unwrapped T
     switch (prop) {
         case "isNone":
@@ -317,6 +328,41 @@ export function getBuiltinProp(obj, prop, loc) {
                     const res = dotProduct(obj, other, loc);
                     return res.kind === "Complex" ? res : V.double(asNumber(res));
                 });
+            case "map":
+                return native("map", (args) => {
+                    const mapped = obj.data.map((el) => callFn(invoke, args[0], [el], loc));
+                    const elemKind = mapped.length > 0 ? commonNumericKind(mapped, loc) : obj.elemKind;
+                    return { kind: "Vector", data: mapped, elemKind };
+                });
+            case "filter":
+                return native("filter", (args) => ({
+                    kind: "Vector",
+                    data: obj.data.filter((el) => asBoolResult(callFn(invoke, args[0], [el], loc), loc)),
+                    elemKind: obj.elemKind,
+                }));
+            case "reduce":
+                return native("reduce", (args) => {
+                    let acc = cloneValue(args[0]);
+                    for (const el of obj.data)
+                        acc = callFn(invoke, args[1], [acc, el], loc);
+                    return acc;
+                });
+            case "any":
+                return native("any", (args) => V.bool(obj.data.some((el) => asBoolResult(callFn(invoke, args[0], [el], loc), loc))));
+            case "all":
+                return native("all", (args) => V.bool(obj.data.every((el) => asBoolResult(callFn(invoke, args[0], [el], loc), loc))));
+            case "forEach":
+                return native("forEach", (args) => {
+                    for (const el of obj.data)
+                        callFn(invoke, args[0], [el], loc);
+                    return V.void;
+                });
+            case "appending":
+                return native("appending", (args) => ({
+                    kind: "Vector",
+                    data: [...obj.data, args[0]],
+                    elemKind: obj.elemKind,
+                }));
         }
     }
     // Matrix<T>
@@ -329,6 +375,13 @@ export function getBuiltinProp(obj, prop, loc) {
             case "trace": return matTrace(obj, loc);
             case "det": return matDeterminant(obj, loc);
             case "inv": return matInverse(obj, loc);
+            case "map":
+                return native("map", (args) => ({
+                    kind: "Matrix",
+                    rows: obj.rows,
+                    cols: obj.cols,
+                    data: obj.data.map((el) => callFn(invoke, args[0], [el], loc)),
+                }));
         }
     }
     // List<T>
@@ -342,6 +395,91 @@ export function getBuiltinProp(obj, prop, loc) {
             case "pop": return native("pop", () => obj.elements.pop() ?? V.none);
             case "contains": return native("contains", (args) => V.bool(obj.elements.some((e) => valuesEqual(e, args[0]))));
             case "reverse": return native("reverse", () => ({ kind: "List", elements: [...obj.elements].map(cloneValue).reverse() }));
+            case "map":
+                return native("map", (args) => ({
+                    kind: "List",
+                    elements: obj.elements.map((el) => cloneValue(callFn(invoke, args[0], [cloneValue(el)], loc))),
+                }));
+            case "flatMap":
+                return native("flatMap", (args) => {
+                    const out = [];
+                    for (const el of obj.elements) {
+                        const res = callFn(invoke, args[0], [cloneValue(el)], loc);
+                        if (res.kind !== "List") {
+                            throw new RuntimeError(`'flatMap' callback must return a List, got '${res.kind}'.`, loc, "ValueError");
+                        }
+                        for (const item of res.elements)
+                            out.push(cloneValue(item));
+                    }
+                    return { kind: "List", elements: out };
+                });
+            case "filter":
+                return native("filter", (args) => ({
+                    kind: "List",
+                    elements: obj.elements
+                        .filter((el) => asBoolResult(callFn(invoke, args[0], [cloneValue(el)], loc), loc))
+                        .map(cloneValue),
+                }));
+            case "reduce":
+                return native("reduce", (args) => {
+                    let acc = cloneValue(args[0]);
+                    for (const el of obj.elements)
+                        acc = callFn(invoke, args[1], [acc, cloneValue(el)], loc);
+                    return acc;
+                });
+            case "any":
+                return native("any", (args) => V.bool(obj.elements.some((el) => asBoolResult(callFn(invoke, args[0], [cloneValue(el)], loc), loc))));
+            case "all":
+                return native("all", (args) => V.bool(obj.elements.every((el) => asBoolResult(callFn(invoke, args[0], [cloneValue(el)], loc), loc))));
+            case "find":
+                return native("find", (args) => {
+                    for (const el of obj.elements) {
+                        if (asBoolResult(callFn(invoke, args[0], [cloneValue(el)], loc), loc)) {
+                            return cloneValue(el);
+                        }
+                    }
+                    return V.none;
+                });
+            case "forEach":
+                return native("forEach", (args) => {
+                    for (const el of obj.elements)
+                        callFn(invoke, args[0], [cloneValue(el)], loc);
+                    return V.void;
+                });
+            case "appending":
+                return native("appending", (args) => ({
+                    kind: "List",
+                    elements: [...obj.elements.map(cloneValue), cloneValue(args[0])],
+                }));
+            case "concat":
+                return native("concat", (args) => {
+                    const other = args[0];
+                    if (!other || other.kind !== "List") {
+                        throw new RuntimeError("'List.concat' expects a List argument.", loc, "ValueError");
+                    }
+                    return {
+                        kind: "List",
+                        elements: [...obj.elements.map(cloneValue), ...other.elements.map(cloneValue)],
+                    };
+                });
+            case "sorted":
+                return native("sorted", () => ({
+                    kind: "List",
+                    elements: [...obj.elements].sort((a, b) => compareOrdered(a, b, loc)).map(cloneValue),
+                }));
+            case "sortedBy":
+                return native("sortedBy", (args) => ({
+                    kind: "List",
+                    elements: [...obj.elements]
+                        .sort((a, b) => {
+                        if (asBoolResult(callFn(invoke, args[0], [cloneValue(a), cloneValue(b)], loc), loc))
+                            return -1;
+                        if (asBoolResult(callFn(invoke, args[0], [cloneValue(b), cloneValue(a)], loc), loc))
+                            return 1;
+                        return 0;
+                    })
+                        .map(cloneValue),
+                }));
         }
     }
     // Set<T>
@@ -352,6 +490,47 @@ export function getBuiltinProp(obj, prop, loc) {
             case "add": return native("add", (args) => { const item = cloneValue(args[0]); obj.elements.set(valueKey(item), item); return V.void; });
             case "remove": return native("remove", (args) => V.bool(obj.elements.delete(valueKey(args[0]))));
             case "contains": return native("contains", (args) => V.bool(obj.elements.has(valueKey(args[0]))));
+            case "map":
+                return native("map", (args) => {
+                    const elements = new Map();
+                    for (const item of obj.elements.values()) {
+                        const res = cloneValue(callFn(invoke, args[0], [cloneValue(item)], loc));
+                        elements.set(valueKey(res), res);
+                    }
+                    return { kind: "Set", elements };
+                });
+            case "filter":
+                return native("filter", (args) => {
+                    const elements = new Map();
+                    for (const [k, item] of obj.elements) {
+                        if (asBoolResult(callFn(invoke, args[0], [cloneValue(item)], loc), loc)) {
+                            elements.set(k, cloneValue(item));
+                        }
+                    }
+                    return { kind: "Set", elements };
+                });
+            case "any":
+                return native("any", (args) => {
+                    for (const item of obj.elements.values()) {
+                        if (asBoolResult(callFn(invoke, args[0], [cloneValue(item)], loc), loc))
+                            return V.bool(true);
+                    }
+                    return V.bool(false);
+                });
+            case "all":
+                return native("all", (args) => {
+                    for (const item of obj.elements.values()) {
+                        if (!asBoolResult(callFn(invoke, args[0], [cloneValue(item)], loc), loc))
+                            return V.bool(false);
+                    }
+                    return V.bool(true);
+                });
+            case "forEach":
+                return native("forEach", (args) => {
+                    for (const item of obj.elements.values())
+                        callFn(invoke, args[0], [cloneValue(item)], loc);
+                    return V.void;
+                });
         }
     }
     // Deque<T>
