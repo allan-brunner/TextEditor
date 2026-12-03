@@ -56,7 +56,7 @@ export class VM {
         const readStringConst = () => {
             const c = chunk.constants[readU16()];
             if (!c || c.kind !== "String") {
-                throw new RuntimeError("Corrupt bytecode: expected string constant.", chunk.locationAt(frame.ip));
+                throw new RuntimeError("Corrupt bytecode: expected string constant.", chunk.locationAt(frame.ip), "Fatal");
             }
             return c.value;
         };
@@ -144,7 +144,7 @@ export class VM {
                         const superVal = this.pop(loc);
                         const receiver = this.pop(loc);
                         if (superVal.kind !== "Class") {
-                            throw new RuntimeError("Corrupt bytecode: GET_SUPER expects Class.", loc);
+                            throw new RuntimeError("Corrupt bytecode: GET_SUPER expects Class.", loc, "Fatal");
                         }
                         const method = this.lookupClassMethod(superVal.klass, prop);
                         if (!method) {
@@ -336,7 +336,8 @@ export class VM {
                         const raw = this.popMany(pairCount * 2, loc);
                         const entries = new Map();
                         for (let i = 0; i < raw.length; i += 2) {
-                            entries.set(valueKey(raw[i]), { key: raw[i], value: cloneValue(raw[i + 1]) });
+                            const key = cloneValue(raw[i]);
+                            entries.set(valueKey(raw[i]), { key, value: cloneValue(raw[i + 1]) });
                         }
                         this.stack.push({ kind: "Map", entries });
                         break;
@@ -398,7 +399,7 @@ export class VM {
                         const dist = readU16();
                         const iter = this.pop(loc);
                         if (iter.kind !== "Iterator") {
-                            throw new RuntimeError("Corrupt bytecode: expected Iterator.", loc);
+                            throw new RuntimeError("Corrupt bytecode: expected Iterator.", loc, "Fatal");
                         }
                         if (iter.index < iter.items.length) {
                             this.stack.push(iter.items[iter.index++]);
@@ -420,7 +421,7 @@ export class VM {
                         const sub = this.pop(loc);
                         const sup = this.pop(loc);
                         if (sub.kind !== "Class" || sup.kind !== "Class") {
-                            throw new RuntimeError("Corrupt bytecode: INHERIT expects two Class values.", loc);
+                            throw new RuntimeError("Corrupt bytecode: INHERIT expects two Class values.", loc, "Fatal");
                         }
                         sub.klass.parent = sup.klass;
                         break;
@@ -429,7 +430,7 @@ export class VM {
                         const fnConst = chunk.constants[readU16()];
                         const clsVal = this.peek(0, loc);
                         if (!fnConst || fnConst.kind !== "Function" || clsVal.kind !== "Class") {
-                            throw new RuntimeError("Corrupt bytecode: invalid FIELD_INIT.", loc);
+                            throw new RuntimeError("Corrupt bytecode: invalid FIELD_INIT.", loc, "Fatal");
                         }
                         clsVal.klass.fieldInit = fnConst.proto;
                         break;
@@ -439,7 +440,7 @@ export class VM {
                         const methodVal = this.pop(loc);
                         const clsVal = this.peek(0, loc);
                         if (clsVal.kind !== "Class") {
-                            throw new RuntimeError("Corrupt bytecode: METHOD expects Class on stack.", loc);
+                            throw new RuntimeError("Corrupt bytecode: METHOD expects Class on stack.", loc, "Fatal");
                         }
                         clsVal.klass.methods.set(methodName, methodVal);
                         break;
@@ -481,7 +482,7 @@ export class VM {
                     case OpCode.CLOSURE: {
                         const fnConst = chunk.constants[readU16()];
                         if (!fnConst || fnConst.kind !== "Function") {
-                            throw new RuntimeError("Corrupt bytecode: expected Function prototype.", loc);
+                            throw new RuntimeError("Corrupt bytecode: expected Function prototype.", loc, "Fatal");
                         }
                         const upvalues = fnConst.proto.upvalues.map((desc) => desc.isLocal
                             ? { locals: frame.locals, slot: desc.index }
@@ -494,7 +495,7 @@ export class VM {
                         const args = this.popMany(argc, loc);
                         const callee = this.pop(loc);
                         if (callee.kind === "NativeFunc") {
-                            this.stack.push(callee.fn(args));
+                            this.stack.push(callee.fn(args, loc));
                         }
                         else if (callee.kind === "Function") {
                             this.pushCallFrame(callee, args.map(cloneValue), loc);
@@ -538,7 +539,7 @@ export class VM {
                         break;
                     }
                     default:
-                        throw new RuntimeError(`Opcode '${OpCode[op] ?? op}' not implemented yet.`, loc);
+                        throw new RuntimeError(`Opcode '${OpCode[op] ?? op}' not implemented yet.`, loc, "Fatal");
                 }
             }
             catch (err) {
@@ -576,25 +577,25 @@ export class VM {
     pop(loc) {
         const v = this.stack.pop();
         if (!v)
-            throw new RuntimeError("VM stack underflow.", loc);
+            throw new RuntimeError("VM stack underflow.", loc, "Fatal");
         return v;
     }
     popMany(count, loc) {
         if (count === 0)
             return [];
         if (this.stack.length < count)
-            throw new RuntimeError("VM stack underflow.", loc);
+            throw new RuntimeError("VM stack underflow.", loc, "Fatal");
         return this.stack.splice(this.stack.length - count, count);
     }
     peek(distance, loc) {
         const idx = this.stack.length - 1 - distance;
         if (idx < 0)
-            throw new RuntimeError("VM stack underflow.", loc);
+            throw new RuntimeError("VM stack underflow.", loc, "Fatal");
         return this.stack[idx];
     }
     pushCallFrame(fn, args, loc, opts) {
         if (this.frames.length >= this.maxCallDepth) {
-            throw new RuntimeError(`Stack overflow: maximum call depth (${this.maxCallDepth}) exceeded.`, loc);
+            throw new RuntimeError(`Stack overflow: maximum call depth (${this.maxCallDepth}) exceeded.`, loc, "Fatal");
         }
         const locals = new Array(fn.proto.localCount).fill(V.void);
         for (let i = 0; i < args.length; i++) {
@@ -632,7 +633,7 @@ export class VM {
             return;
         }
         if (this.frames.length + totalFrames > this.maxCallDepth) {
-            throw new RuntimeError(`Stack overflow: maximum call depth (${this.maxCallDepth}) exceeded.`, loc);
+            throw new RuntimeError(`Stack overflow: maximum call depth (${this.maxCallDepth}) exceeded.`, loc, "Fatal");
         }
         const callerStackBase = this.stack.length;
         if (initMethod) {
@@ -677,7 +678,7 @@ export class VM {
         const end = asNumber(endVal);
         const step = stepVal ? asNumber(stepVal) : 1;
         if (step === 0)
-            throw new RuntimeError("Range step cannot be zero.", loc);
+            throw new RuntimeError("Range step cannot be zero.", loc, "ValueError");
         const wrap = (n) => kind === "Int" ? V.int(n) : kind === "Float" ? V.float(n) : V.double(n);
         for (let cur = start; step > 0 ? (inclusive ? cur <= end + 1e-12 : cur < end - 1e-12) : inclusive ? cur >= end - 1e-12 : cur > end + 1e-12; cur += step) {
             if (elements.length >= this.maxSteps) {
@@ -736,7 +737,7 @@ export class VM {
         if (obj.kind === "List" || obj.kind === "Deque") {
             const idx = asIndex(indexes[0], loc);
             if (idx < 0 || idx >= obj.elements.length) {
-                throw new RuntimeError(`Index ${idx} out of bounds (length ${obj.elements.length}).`, loc);
+                throw new RuntimeError(`Index ${idx} out of bounds (length ${obj.elements.length}).`, loc, "BoundsError");
             }
             obj.elements[idx] = value;
             return;
@@ -744,7 +745,7 @@ export class VM {
         if (obj.kind === "Vector") {
             const idx = asIndex(indexes[0], loc);
             if (idx < 0 || idx >= obj.data.length) {
-                throw new RuntimeError(`Vector index ${idx} out of bounds (length ${obj.data.length}).`, loc);
+                throw new RuntimeError(`Vector index ${idx} out of bounds (length ${obj.data.length}).`, loc, "BoundsError");
             }
             obj.data[idx] = value;
             return;
@@ -752,7 +753,7 @@ export class VM {
         if (obj.kind === "Matrix") {
             const r = asIndex(indexes[0], loc);
             if (r < 0 || r >= obj.rows) {
-                throw new RuntimeError(`Matrix row ${r} out of bounds (rows ${obj.rows}).`, loc);
+                throw new RuntimeError(`Matrix row ${r} out of bounds (rows ${obj.rows}).`, loc, "BoundsError");
             }
             if (indexes.length === 1) {
                 if (value.kind !== "Vector" || value.data.length !== obj.cols) {
@@ -764,7 +765,7 @@ export class VM {
             }
             const c = asIndex(indexes[1], loc);
             if (c < 0 || c >= obj.cols) {
-                throw new RuntimeError(`Matrix column ${c} out of bounds (cols ${obj.cols}).`, loc);
+                throw new RuntimeError(`Matrix column ${c} out of bounds (cols ${obj.cols}).`, loc, "BoundsError");
             }
             obj.data[r * obj.cols + c] = value;
             return;
@@ -818,7 +819,7 @@ export class VM {
     }
     invokeCallback(callee, args, loc) {
         if (callee.kind === "NativeFunc") {
-            return callee.fn(args);
+            return callee.fn(args, loc);
         }
         const savedFrameDepth = this.frames.length;
         const savedHandlerDepth = this.handlers.length;

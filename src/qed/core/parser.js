@@ -932,7 +932,7 @@ export class Parser {
                     return { kind: "ListDynamicLit", start: first, end: last, inclusive, step, token };
                 }
                 else {
-                    elements = this.parseExprWhile(() => this.parseExpression(), TokenType.COMMA, first);
+                    elements = this.withLambdaAllowed(true, () => this.parseExprWhile(() => this.parseExpression(), TokenType.COMMA, first));
                 }
                 this.consume(TokenType.RIGHT_BRACKET, "Expected ']' after list.");
             }
@@ -969,14 +969,14 @@ export class Parser {
                 return { kind: "Block", statements: [], token };
             }
             if (this.isStatementStart()) {
-                return this.parseBlockBody(token);
+                return this.withLambdaAllowed(true, () => this.parseBlockBody(token));
             }
-            const first = this.parseExpression();
+            const first = this.withLambdaAllowed(true, () => this.parseExpression());
             if (this.match(TokenType.COLON)) {
-                const firstValue = this.parseExpression();
+                const firstValue = this.withLambdaAllowed(true, () => this.parseExpression());
                 const entries = [{ key: first, value: firstValue }];
                 while (this.match(TokenType.COMMA)) {
-                    entries.push(this.parseMapEntries());
+                    entries.push(this.withLambdaAllowed(true, () => this.parseMapEntries()));
                 }
                 this.consume(TokenType.RIGHT_BRACE, "Expected '}' after map.");
                 return { kind: "MapLit", entries, token };
@@ -984,7 +984,7 @@ export class Parser {
             else if (this.check(TokenType.COMMA) || this.check(TokenType.RIGHT_BRACE)) {
                 const elements = [first];
                 while (this.match(TokenType.COMMA)) {
-                    elements.push(this.parseExpression());
+                    elements.push(this.withLambdaAllowed(true, () => this.parseExpression()));
                 }
                 this.consume(TokenType.RIGHT_BRACE, "Expected '}' after set.");
                 return { kind: "SetLit", elements, token };
@@ -992,7 +992,7 @@ export class Parser {
             else {
                 const hasSemicolon = this.match(TokenType.SEMICOLON);
                 const firstStmt = { kind: "ExprStmt", expr: first, hasSemicolon };
-                return this.parseBlockBody(token, firstStmt);
+                return this.withLambdaAllowed(true, () => this.parseBlockBody(token, firstStmt));
             }
         }
         const tok = this.peek();

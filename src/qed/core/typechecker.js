@@ -1126,7 +1126,7 @@ export class TypeChecker {
             }
             if (expectedRet.kind !== "Any" &&
                 !(expectedRet.kind === "Primitive" && expectedRet.name === "Void")) {
-                if (!isAssignable(cbType.returnType, expectedRet, this.isSubclass)) {
+                if (!isRepresentationSubtype(cbType.returnType, expectedRet, this.isSubclass)) {
                     throw new TypeCheckError(`Callback for '${prop}' must return '${typeToString(expectedRet)}', got '${typeToString(cbType.returnType)}'.`, expr.token);
                 }
             }
@@ -1562,6 +1562,8 @@ export class TypeChecker {
                         if (field.type.kind !== "Function") {
                             throw new TypeCheckError(`Cannot call value of non-function type '${typeToString(field.type)}'.`, expr.token);
                         }
+                        if (field.type.throwsType)
+                            this.recordThrownError(field.type.throwsType, expr.token);
                         this.checkCallArgs(expr.args, field.type.params, expr.object.name.lexeme, expr.token);
                         return field.type.returnType;
                     }
@@ -2461,17 +2463,18 @@ export class TypeChecker {
                 return;
             }
         }
+        const fn = this.funcStack[this.funcStack.length - 1];
+        if (fn) {
+            if (!isThrowsCompatible(errType, fn.declaredThrows, this.isSubclass)) {
+                fn.unhandledThrows.push({ type: errType, token });
+            }
+            return;
+        }
         // Inside a field initializer (cannot declare `throws`)
         if (this.initializingFieldOrder !== undefined) {
             throw new TypeCheckError(`Unhandled error '${typeToString(errType)}' in field initializer; catch it with 'try / catch' or move initialization into 'init()'.`, token);
         }
         // Top-level scripts & REPL allow uncaught throws
-        const fn = this.funcStack[this.funcStack.length - 1];
-        if (!fn)
-            return;
-        if (!isThrowsCompatible(errType, fn.declaredThrows, this.isSubclass)) {
-            fn.unhandledThrows.push({ type: errType, token });
-        }
     }
     createInitTracker(scope) {
         return {
