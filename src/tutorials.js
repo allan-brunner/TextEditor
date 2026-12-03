@@ -3,7 +3,7 @@ export const QED_TUTORIALS = [
     id: "01_basics.qed",
     badge: "01",
     title: "Basics, Numerics & Math",
-    subtitle: "let/const, BigInt !, Complex, 2π, ~=, print",
+    subtitle: "let/const, BigInt !, Complex, 2π, ~=, ±",
     content: `// ============================================================
 // Lesson 1: Basics, Numerics & Math
 // Click "▶ Run" (top right) to execute, or hover any symbol!
@@ -12,7 +12,7 @@ export const QED_TUTORIALS = [
 import "io";
 import "math";
 
-/// Immutable constant (cannot be reassigned).
+/// Immutable constant (cannot be reassigned or mutated).
 const greeting = "Welcome to QED!";
 println(greeting);
 
@@ -28,7 +28,7 @@ println("25! = " + big!);
 let z: Complex = 3 + 4i;
 println("z = " + z + ", |z| = " + z.abs + ", conj = " + z.conj);
 
-// Implicit multiplication & approximate equality (~=)
+// Implicit multiplication & approximate equality (~=, within / ±)
 let r = 2.0;
 let area = π * r ** 2;
 let circ = 2π * r;
@@ -156,10 +156,10 @@ println("counter: " + counter() + ", " + counter() + ", " + counter());
   {
     id: "04_linalg_collections.qed",
     badge: "04",
-    title: "Linear Algebra & Collections",
-    subtitle: "Vector, Matrix, cross, .det/.inv, Set, Map, Heap",
+    title: "Linear Algebra, Collections & Values",
+    subtitle: "Vector, Matrix, Set/Map/Heap, value semantics",
     content: `// ============================================================
-// Lesson 4: Linear Algebra & Collections
+// Lesson 4: Linear Algebra, Collections & Value Semantics
 // ============================================================
 
 import "io";
@@ -197,8 +197,17 @@ println("Ada -> " + scores.get("Ada").unwrapOr(0));
 let pq = Heap([5, 1, 4, 2, 3]);
 println("sorted via Heap = " + pq.toList());
 
+// 6. Mutable value semantics & deep \`const\` immutability
+// Copying a List/Vector/Matrix creates an independent value; \`const\` prevents mutation.
+const orig: List<Int> = [1 to 5];
+let copy = orig;
+copy.push(10);
+println("orig = " + orig);
+println("copy = " + copy);
+
 // TRY IT:
-// Type \`A.\` or \`pq.\` below (or press Ctrl+Space) to see all members.
+// 1. Try adding \`orig.push(99);\` above, QED rejects mutating a \`const\` list!
+// 2. Type \`A.\` or \`pq.\` below (or press Ctrl+Space) to see all members.
 `,
   },
   {
@@ -272,6 +281,74 @@ for s in shapes {
 // TRY IT:
 // Add a \`class Square inherits Rect\` with \`func init(side: Double)\`
 // calling \`super.init(side, side)\`, and append \`Square(5.0)\` to \`shapes\`!
+`,
+  },
+  {
+    id: "06_error_handling.qed",
+    badge: "06",
+    title: "Typed throws & try / catch",
+    subtitle: "Error hierarchy, throws E, catch arms, finally",
+    content: `// ============================================================
+// Lesson 6: Typed throws & match-style try / catch / finally
+// ============================================================
+
+import "io";
+import "linalg";
+
+/// Custom error subclass inheriting from built-in MathError.
+class SingularError inherits MathError {
+  func init(msg: String) {
+    super.init(msg);
+  }
+}
+
+/// Solves A * x = b, explicitly declaring that it may throw MathError.
+func solve(A: Matrix, b: Vector): Vector throws MathError {
+  if A.det ~= 0 within 1e-12 {
+    throw SingularError("Matrix is singular (det = 0)");
+  }
+  return A.inv * b;
+}
+
+/// Composing throwing functions stays clean: no '?' or 'try' clutter in formulas.
+func leastSquares(A: Matrix, b: Vector): Vector throws MathError =>
+  solve(A.T * A, A.T * b);
+
+// 1. Top-level scripts can call throwing functions directly
+const A = <4.0, 7.0; 2.0, 6.0>;
+const b = <1.0, 2.0>;
+println("solve(A, b) = " + solve(A, b));
+
+// 2. Expression-oriented, match-style try / catch / finally
+const singular = <1.0, 2.0; 2.0, 4.0>;
+let fallback = try {
+  leastSquares(singular, b)
+} catch {
+  e: SingularError => {
+    println("Caught SingularError: " + e.message);
+    zeroVec(2)
+  },
+  e: MathError => {
+    println("Caught MathError: " + e.message);
+    zeroVec(2)
+  }
+} finally {
+  println("Solver finished.");
+};
+println("fallback = " + fallback);
+
+// 3. Built-in VM traps are catchable as MathError, BoundsError, or ValueError
+let safeDiv = try { 1 / 0 } catch { e: MathError => { println(e); 0.0 } };
+let safeIdx = try { [10, 20][5] } catch { _: BoundsError => -1 };
+let missing: Int? = None;
+let safeOpt = try { missing.unwrap() } catch { _: ValueError => 0 };
+println("recovered: " + safeDiv + ", " + safeIdx + ", " + safeOpt);
+
+// TRY IT:
+// 1. Remove \`throws MathError\` from \`leastSquares\` to see QED catch the
+//    unhandled error at compile time!
+// 2. Swap the \`MathError\` arm above \`SingularError\` to see unreachable
+//    catch-arm detection in action.
 `,
   },
 ];

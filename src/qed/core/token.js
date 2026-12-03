@@ -73,6 +73,11 @@ export var TokenType;
     TokenType["UNTIL"] = "UNTIL";
     TokenType["BY"] = "BY";
     TokenType["SUPER"] = "SUPER";
+    TokenType["TRY"] = "TRY";
+    TokenType["CATCH"] = "CATCH";
+    TokenType["FINALLY"] = "FINALLY";
+    TokenType["THROW"] = "THROW";
+    TokenType["THROWS"] = "THROWS";
     // Built-in type keywords
     TokenType["TYPE_BOOLEAN"] = "TYPE_BOOLEAN";
     TokenType["TYPE_INT"] = "TYPE_INT";
@@ -120,6 +125,11 @@ export const KEYWORDS = new Map(Object.entries({
     while: TokenType.WHILE,
     for: TokenType.FOR,
     match: TokenType.MATCH,
+    try: TokenType.TRY,
+    catch: TokenType.CATCH,
+    finally: TokenType.FINALLY,
+    throw: TokenType.THROW,
+    throws: TokenType.THROWS,
     true: TokenType.TRUE,
     false: TokenType.FALSE,
     None: TokenType.NONE,

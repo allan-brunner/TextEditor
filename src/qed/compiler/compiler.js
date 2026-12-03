@@ -57,6 +57,8 @@ export class Compiler {
     upvalues = [];
     globalNumericTags = new Map();
     loopStack = [];
+    finallyStack = [];
+    handlerDepth = 0;
     root;
     exprTypes;
     resolvedNames;
@@ -316,6 +318,44 @@ export class Compiler {
             this.chunk.emitOpU8(OpCode.CAST_NUM, tag, loc);
         }
     }
+    emitUnwindTo(targetLoopDepth, targetHandlerDepth, loc) {
+        let curHandlers = this.handlerDepth;
+        const toRun = [];
+        for (let i = this.finallyStack.length - 1; i >= 0; i--) {
+            if (this.finallyStack[i].loopDepth >= targetLoopDepth) {
+                toRun.push(this.finallyStack[i]);
+            }
+            else {
+                break;
+            }
+        }
+        const savedFinallyStack = [...this.finallyStack];
+        const savedHandlerDepth = this.handlerDepth;
+        try {
+            for (const fin of toRun) {
+                while (curHandlers > fin.handlerDepthBefore) {
+                    this.chunk.emitOp(OpCode.POP_HANDLER, loc);
+                    curHandlers--;
+                }
+                const idx = this.finallyStack.lastIndexOf(fin);
+                if (idx >= 0)
+                    this.finallyStack.splice(idx);
+                this.handlerDepth = curHandlers;
+                this.compileExpr(fin.finallyBlock);
+                this.chunk.emitOp(OpCode.POP, loc);
+                this.operandDepth--;
+            }
+            while (curHandlers > targetHandlerDepth) {
+                this.chunk.emitOp(OpCode.POP_HANDLER, loc);
+                curHandlers--;
+            }
+        }
+        finally {
+            this.finallyStack.length = 0;
+            this.finallyStack.push(...savedFinallyStack);
+            this.handlerDepth = savedHandlerDepth;
+        }
+    }
     emitPopTemporaries(count, loc) {
         for (let i = 0; i < count; i++) {
             this.chunk.emitOp(OpCode.POP, loc);
@@ -358,8 +398,34 @@ export class Compiler {
                 this.chunk.emitOp(OpCode.POP, NO_LOC);
                 return;
             }
+            case "ThrowStmt": {
+                const loc = locOf(stmt.token);
+                this.compileExpr(stmt.value);
+                this.chunk.emitOp(OpCode.THROW, loc);
+                return;
+            }
             case "ReturnStmt": {
                 const loc = locOf(stmt.token);
+                if (this.finallyStack.length > 0 || this.handlerDepth > 0) {
+                    let retSlot;
+                    if (stmt.returned) {
+                        retSlot = this.allocTempSlot();
+                        this.compileExpr(stmt.returned);
+                        this.emitNumericCast(this.returnNumericTag, loc);
+                        this.chunk.emitOpU16(OpCode.SET_LOCAL, retSlot, loc);
+                        this.chunk.emitOp(OpCode.POP, loc);
+                        this.operandDepth--;
+                    }
+                    this.emitUnwindTo(0, 0, loc);
+                    if (retSlot !== undefined) {
+                        this.chunk.emitOpU16(OpCode.GET_LOCAL, retSlot, loc);
+                    }
+                    else {
+                        this.chunk.emitOp(OpCode.VOID, loc);
+                    }
+                    this.chunk.emitOp(OpCode.RETURN, loc);
+                    return;
+                }
                 if (stmt.returned) {
                     this.compileExpr(stmt.returned);
                     this.emitNumericCast(this.returnNumericTag, loc);
@@ -375,6 +441,7 @@ export class Compiler {
                 if (!loop)
                     throw new Error("Compiler error: 'continue' outside loop.");
                 const loc = locOf(stmt.token);
+                this.emitUnwindTo(this.loopStack.length, loop.handlerDepth, loc);
                 this.emitPopTemporaries(this.operandDepth - loop.operandDepth, loc);
                 this.chunk.emitLoop(loop.startOffset, loc);
                 return;
@@ -391,10 +458,13 @@ export class Compiler {
                     this.compileExpr(stmt.returned);
                     this.chunk.emitOpU16(OpCode.SET_LOCAL, loop.resultSlot, loc);
                     this.chunk.emitOp(OpCode.POP, loc);
-                    this.emitPopTemporaries(this.operandDepth - 1 - loop.operandDepth, loc);
+                    this.operandDepth--;
+                    this.emitUnwindTo(this.loopStack.length, loop.handlerDepth, loc);
+                    this.emitPopTemporaries(this.operandDepth - loop.operandDepth, loc);
                     loop.valueBreakJumps.push(this.chunk.emitJump(OpCode.JUMP, loc));
                 }
                 else {
+                    this.emitUnwindTo(this.loopStack.length, loop.handlerDepth, loc);
                     this.emitPopTemporaries(this.operandDepth - loop.operandDepth, loc);
                     loop.bareBreakJumps.push(this.chunk.emitJump(OpCode.JUMP, loc));
                 }
@@ -716,6 +786,7 @@ export class Compiler {
                     operandDepth: baseDepth,
                     bareBreakJumps: [],
                     valueBreakJumps: [],
+                    handlerDepth: this.handlerDepth,
                 };
                 this.compileExpr(expr.condition);
                 const exitJump = this.chunk.emitJump(OpCode.JUMP_IF_FALSE, loc);
@@ -814,6 +885,7 @@ export class Compiler {
                         operandDepth: baseDepth,
                         bareBreakJumps: [],
                         valueBreakJumps: [],
+                        handlerDepth: this.handlerDepth,
                     };
                     this.chunk.emitOpU16(OpCode.GET_LOCAL, iterSlot, loc);
                     const exitJump = this.chunk.emitJump(OpCode.ITER_NEXT, loc);
@@ -853,6 +925,103 @@ export class Compiler {
                 finally {
                     this.endScope();
                 }
+                return;
+            }
+            case "Try": {
+                const loc = locOf(expr.token);
+                const baseDepth = this.operandDepth;
+                const hasFinally = Boolean(expr.finallyBlock);
+                const handlerDepthBefore = this.handlerDepth;
+                let finallyOnThrowJump;
+                if (hasFinally) {
+                    finallyOnThrowJump = this.chunk.emitJump(OpCode.PUSH_HANDLER, loc);
+                    this.handlerDepth++;
+                    this.finallyStack.push({
+                        finallyBlock: expr.finallyBlock,
+                        loopDepth: this.loopStack.length,
+                        handlerDepthBefore,
+                    });
+                }
+                if (expr.catches.length > 0) {
+                    const catchJump = this.chunk.emitJump(OpCode.PUSH_HANDLER, loc);
+                    this.handlerDepth++;
+                    this.operandDepth = baseDepth;
+                    this.compileExpr(expr.body);
+                    this.chunk.emitOp(OpCode.POP_HANDLER, loc);
+                    this.handlerDepth--;
+                    const afterCatchJump = this.chunk.emitJump(OpCode.JUMP, loc);
+                    this.chunk.patchJump(catchJump);
+                    const errSlot = this.allocTempSlot();
+                    this.chunk.emitOpU16(OpCode.SET_LOCAL, errSlot, loc);
+                    this.chunk.emitOp(OpCode.POP, loc);
+                    this.operandDepth = baseDepth;
+                    const endCatchJumps = [];
+                    let hasCatchAll = false;
+                    for (const arm of expr.catches) {
+                        const armLoc = locOf(arm.token);
+                        const errClassName = arm.errorType?.kind === "NamedType" ? arm.errorType.name.lexeme : "Error";
+                        let nextArmJump;
+                        if (errClassName === "Error") {
+                            hasCatchAll = true;
+                        }
+                        else {
+                            this.chunk.emitOpU16(OpCode.GET_LOCAL, errSlot, armLoc);
+                            const clsIdx = this.chunk.addConstant(V.str(errClassName));
+                            this.chunk.emitOpU16(OpCode.GET_GLOBAL, clsIdx, armLoc);
+                            this.chunk.emitOp(OpCode.IS_INSTANCE, armLoc);
+                            nextArmJump = this.chunk.emitJump(OpCode.JUMP_IF_FALSE, armLoc);
+                        }
+                        this.beginScope();
+                        try {
+                            if (arm.binding) {
+                                const bindSlot = this.declareLocal(arm.binding.lexeme);
+                                this.chunk.emitOpU16(OpCode.GET_LOCAL, errSlot, armLoc);
+                                this.chunk.emitOpU16(OpCode.SET_LOCAL, bindSlot, armLoc);
+                                this.chunk.emitOp(OpCode.POP, armLoc);
+                            }
+                            this.operandDepth = baseDepth;
+                            this.compileExpr(arm.body);
+                        }
+                        finally {
+                            this.endScope();
+                        }
+                        endCatchJumps.push(this.chunk.emitJump(OpCode.JUMP, armLoc));
+                        if (nextArmJump !== undefined) {
+                            this.chunk.patchJump(nextArmJump);
+                        }
+                    }
+                    if (!hasCatchAll) {
+                        this.chunk.emitOpU16(OpCode.GET_LOCAL, errSlot, loc);
+                        this.chunk.emitOp(OpCode.THROW, loc);
+                    }
+                    this.chunk.patchJump(afterCatchJump);
+                    for (const j of endCatchJumps)
+                        this.chunk.patchJump(j);
+                }
+                else {
+                    this.operandDepth = baseDepth;
+                    this.compileExpr(expr.body);
+                }
+                if (hasFinally) {
+                    this.finallyStack.pop();
+                    this.chunk.emitOp(OpCode.POP_HANDLER, loc);
+                    this.handlerDepth--;
+                    this.operandDepth = baseDepth + 1;
+                    this.compileExpr(expr.finallyBlock);
+                    this.chunk.emitOp(OpCode.POP, loc);
+                    const afterFinallyJump = this.chunk.emitJump(OpCode.JUMP, loc);
+                    this.chunk.patchJump(finallyOnThrowJump);
+                    const rethrowSlot = this.allocTempSlot();
+                    this.chunk.emitOpU16(OpCode.SET_LOCAL, rethrowSlot, loc);
+                    this.chunk.emitOp(OpCode.POP, loc);
+                    this.operandDepth = baseDepth;
+                    this.compileExpr(expr.finallyBlock);
+                    this.chunk.emitOp(OpCode.POP, loc);
+                    this.chunk.emitOpU16(OpCode.GET_LOCAL, rethrowSlot, loc);
+                    this.chunk.emitOp(OpCode.THROW, loc);
+                    this.chunk.patchJump(afterFinallyJump);
+                }
+                this.operandDepth = baseDepth + 1;
                 return;
             }
             case "MemberAccess": {

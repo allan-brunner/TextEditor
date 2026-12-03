@@ -1,6 +1,6 @@
 import { NO_LOC, OpCode } from "./bytecode.js";
 import { RuntimeError, asBigInt, asIndex, asNumber, castNumeric, coerceToKind, commonNumericKind, execBinary, execCompare, execFactorial, isNumVal, negateValue, toIterableItems, valueKey, valueToString, execApproxEqual, cloneValue, } from "./ops.js";
-import { getBuiltinProp, loadBuiltinModule, registerCollectionConstructors } from "./stdlib.js";
+import { getBuiltinProp, loadBuiltinModule, registerCollectionConstructors, registerBuiltinErrors } from "./stdlib.js";
 import { V } from "./value.js";
 export { RuntimeError, valueToString };
 export class VM {
@@ -10,11 +10,13 @@ export class VM {
     stdout;
     maxSteps;
     maxCallDepth;
+    handlers = [];
     constructor(options = {}) {
         this.stdout = options.stdout ?? ((text) => console.log(text));
         this.maxSteps = options.maxSteps ?? 1_000_000;
         this.maxCallDepth = options.maxCallDepth ?? 1024;
         registerCollectionConstructors(this.globals);
+        registerBuiltinErrors(this.globals);
     }
     getGlobal(name) {
         return this.globals.get(name);
@@ -22,6 +24,7 @@ export class VM {
     run(proto) {
         this.stack.length = 0;
         this.frames.length = 0;
+        this.handlers.length = 0;
         const rootClosure = { kind: "Function", proto, upvalues: [] };
         this.pushCallFrame(rootClosure, [], NO_LOC);
         let frame = this.frames[0];
@@ -57,439 +60,491 @@ export class VM {
             if (frame.ip >= chunk.code.length)
                 return V.void;
             if (++steps > this.maxSteps) {
-                throw new RuntimeError(`Execution exceeded limit of ${this.maxSteps} instructions.`, chunk.locationAt(frame.ip));
+                throw new RuntimeError(`Execution exceeded limit of ${this.maxSteps} instructions.`, chunk.locationAt(frame.ip), "Fatal");
             }
             const opOffset = frame.ip;
             const op = readU8();
             const loc = chunk.locationAt(opOffset);
-            switch (op) {
-                case OpCode.CONST:
-                    this.stack.push(chunk.constants[readU16()]);
-                    break;
-                case OpCode.NONE:
-                    this.stack.push(V.none);
-                    break;
-                case OpCode.VOID:
-                    this.stack.push(V.void);
-                    break;
-                case OpCode.TRUE:
-                    this.stack.push(V.bool(true));
-                    break;
-                case OpCode.FALSE:
-                    this.stack.push(V.bool(false));
-                    break;
-                case OpCode.POP:
-                    this.stack.pop();
-                    break;
-                case OpCode.DUP:
-                    this.stack.push(this.stack[this.stack.length - 1]);
-                    break;
-                case OpCode.GET_LOCAL: {
-                    const slot = readU16();
-                    pushOrAutoInvoke(frame.locals[slot], loc);
-                    break;
-                }
-                case OpCode.SET_LOCAL: {
-                    const slot = readU16();
-                    const val = cloneValue(this.pop(loc));
-                    frame.locals[slot] = val;
-                    this.stack.push(cloneValue(val));
-                    break;
-                }
-                case OpCode.GET_UPVALUE: {
-                    const idx = readU16();
-                    const uv = frame.closure.upvalues[idx];
-                    pushOrAutoInvoke(uv.locals[uv.slot], loc);
-                    break;
-                }
-                case OpCode.SET_UPVALUE: {
-                    const idx = readU16();
-                    const uv = frame.closure.upvalues[idx];
-                    const val = cloneValue(this.pop(loc));
-                    uv.locals[uv.slot] = val;
-                    this.stack.push(cloneValue(val));
-                    break;
-                }
-                case OpCode.DEFINE_GLOBAL: {
-                    const name = readStringConst();
-                    this.globals.set(name, cloneValue(this.pop(loc)));
-                    break;
-                }
-                case OpCode.GET_GLOBAL: {
-                    const name = readStringConst();
-                    const val = this.globals.get(name);
-                    if (val === undefined) {
-                        throw new RuntimeError(`Undefined global '${name}'.`, loc);
+            try {
+                switch (op) {
+                    case OpCode.CONST:
+                        this.stack.push(chunk.constants[readU16()]);
+                        break;
+                    case OpCode.NONE:
+                        this.stack.push(V.none);
+                        break;
+                    case OpCode.VOID:
+                        this.stack.push(V.void);
+                        break;
+                    case OpCode.TRUE:
+                        this.stack.push(V.bool(true));
+                        break;
+                    case OpCode.FALSE:
+                        this.stack.push(V.bool(false));
+                        break;
+                    case OpCode.POP:
+                        this.stack.pop();
+                        break;
+                    case OpCode.DUP:
+                        this.stack.push(this.stack[this.stack.length - 1]);
+                        break;
+                    case OpCode.GET_LOCAL: {
+                        const slot = readU16();
+                        pushOrAutoInvoke(frame.locals[slot], loc);
+                        break;
                     }
-                    pushOrAutoInvoke(val, loc);
-                    break;
-                }
-                case OpCode.SET_GLOBAL: {
-                    const name = readStringConst();
-                    const val = cloneValue(this.pop(loc));
-                    this.globals.set(name, val);
-                    this.stack.push(cloneValue(val));
-                    break;
-                }
-                case OpCode.GET_SUPER: {
-                    const prop = readStringConst();
-                    const superVal = this.pop(loc);
-                    const receiver = this.pop(loc);
-                    if (superVal.kind !== "Class") {
-                        throw new RuntimeError("Corrupt bytecode: GET_SUPER expects Class.", loc);
+                    case OpCode.SET_LOCAL: {
+                        const slot = readU16();
+                        const val = cloneValue(this.pop(loc));
+                        frame.locals[slot] = val;
+                        this.stack.push(cloneValue(val));
+                        break;
                     }
-                    const method = this.lookupClassMethod(superVal.klass, prop);
-                    if (!method) {
-                        throw new RuntimeError(`Superclass '${superVal.klass.name}' has no method '${prop}'.`, loc);
+                    case OpCode.GET_UPVALUE: {
+                        const idx = readU16();
+                        const uv = frame.closure.upvalues[idx];
+                        pushOrAutoInvoke(uv.locals[uv.slot], loc);
+                        break;
                     }
-                    if (!method.proto.hasParens) {
-                        this.pushCallFrame(method, [receiver], loc);
-                        syncFrame();
+                    case OpCode.SET_UPVALUE: {
+                        const idx = readU16();
+                        const uv = frame.closure.upvalues[idx];
+                        const val = cloneValue(this.pop(loc));
+                        uv.locals[uv.slot] = val;
+                        this.stack.push(cloneValue(val));
+                        break;
                     }
-                    else {
-                        this.stack.push({ kind: "BoundMethod", receiver, method });
+                    case OpCode.DEFINE_GLOBAL: {
+                        const name = readStringConst();
+                        this.globals.set(name, cloneValue(this.pop(loc)));
+                        break;
                     }
-                    break;
-                }
-                case OpCode.CONSTRUCT: {
-                    const initName = readStringConst();
-                    const argc = readU8();
-                    const args = this.popMany(argc, loc);
-                    const callee = this.pop(loc);
-                    if (callee.kind !== "Class") {
-                        throw new RuntimeError(`Cannot construct non-class value '${callee.kind}'.`, loc);
-                    }
-                    this.instantiateClass(callee.klass, initName, args, loc, syncFrame);
-                    break;
-                }
-                case OpCode.CAST_NUM: {
-                    const tag = readU8();
-                    this.stack.push(castNumeric(this.pop(loc), tag, loc));
-                    break;
-                }
-                case OpCode.JUMP: {
-                    const dist = readU16();
-                    frame.ip += dist;
-                    break;
-                }
-                case OpCode.JUMP_IF_FALSE: {
-                    const dist = readU16();
-                    const cond = this.pop(loc);
-                    if (cond.kind === "Boolean" && !cond.value)
-                        frame.ip += dist;
-                    break;
-                }
-                case OpCode.JUMP_IF_TRUE: {
-                    const dist = readU16();
-                    const cond = this.pop(loc);
-                    if (cond.kind === "Boolean" && cond.value)
-                        frame.ip += dist;
-                    break;
-                }
-                case OpCode.LOOP: {
-                    const dist = readU16();
-                    frame.ip -= dist;
-                    break;
-                }
-                case OpCode.ADD:
-                case OpCode.SUB:
-                case OpCode.MUL:
-                case OpCode.DIV:
-                case OpCode.INT_DIV:
-                case OpCode.MOD:
-                case OpCode.POW:
-                case OpCode.CROSS:
-                case OpCode.BIT_AND:
-                case OpCode.BIT_OR:
-                case OpCode.BIT_XOR:
-                case OpCode.SHL:
-                case OpCode.SHR:
-                case OpCode.UNION:
-                case OpCode.INTER:
-                case OpCode.SET_DIFF: {
-                    const b = this.pop(loc);
-                    const a = this.pop(loc);
-                    this.stack.push(execBinary(op, a, b, loc));
-                    break;
-                }
-                case OpCode.NEG:
-                    this.stack.push(negateValue(this.pop(loc), loc));
-                    break;
-                case OpCode.POS:
-                    break;
-                case OpCode.NOT: {
-                    const a = this.pop(loc);
-                    if (a.kind !== "Boolean")
-                        throw new RuntimeError("Expected Boolean for '!'.", loc);
-                    this.stack.push(V.bool(!a.value));
-                    break;
-                }
-                case OpCode.BIT_NOT: {
-                    const a = this.pop(loc);
-                    if (a.kind === "Int")
-                        this.stack.push(V.int(~a.value));
-                    else if (a.kind === "BigInt")
-                        this.stack.push(V.bigint(~a.value));
-                    else
-                        throw new RuntimeError("Expected integer for '~'.", loc);
-                    break;
-                }
-                case OpCode.FACTORIAL:
-                    this.stack.push(execFactorial(this.pop(loc), loc));
-                    break;
-                case OpCode.EQ:
-                case OpCode.NEQ:
-                case OpCode.APPROX_EQ:
-                case OpCode.LT:
-                case OpCode.LE:
-                case OpCode.GT:
-                case OpCode.GE:
-                case OpCode.IN: {
-                    const b = this.pop(loc);
-                    const a = this.pop(loc);
-                    this.stack.push(V.bool(execCompare(op, a, b, loc)));
-                    break;
-                }
-                case OpCode.APPROX_EQ_TOL: {
-                    const tolVal = this.pop(loc);
-                    const b = this.pop(loc);
-                    const a = this.pop(loc);
-                    if (!isNumVal(tolVal) || tolVal.kind === "Complex") {
-                        throw new RuntimeError(`Tolerance for '~=' must be a real number, got '${tolVal.kind}'.`, loc);
-                    }
-                    this.stack.push(V.bool(execApproxEqual(a, b, asNumber(tolVal), loc)));
-                    break;
-                }
-                case OpCode.BUILD_LIST: {
-                    const count = readU16();
-                    const elements = this.popMany(count, loc).map(cloneValue);
-                    this.stack.push({ kind: "List", elements });
-                    break;
-                }
-                case OpCode.BUILD_RANGE: {
-                    const flags = readU8();
-                    const inclusive = (flags & 1) !== 0;
-                    const hasStep = (flags & 2) !== 0;
-                    const stepVal = hasStep ? this.pop(loc) : undefined;
-                    const endVal = this.pop(loc);
-                    const startVal = this.pop(loc);
-                    this.stack.push(this.buildRange(startVal, endVal, stepVal, inclusive, loc));
-                    break;
-                }
-                case OpCode.BUILD_SET: {
-                    const count = readU16();
-                    const items = this.popMany(count, loc);
-                    const elements = new Map();
-                    for (const item of items) {
-                        const copy = cloneValue(item);
-                        elements.set(valueKey(copy), copy);
-                    }
-                    this.stack.push({ kind: "Set", elements });
-                    break;
-                }
-                case OpCode.BUILD_MAP: {
-                    const pairCount = readU16();
-                    const raw = this.popMany(pairCount * 2, loc);
-                    const entries = new Map();
-                    for (let i = 0; i < raw.length; i += 2) {
-                        entries.set(valueKey(raw[i]), { key: raw[i], value: cloneValue(raw[i + 1]) });
-                    }
-                    this.stack.push({ kind: "Map", entries });
-                    break;
-                }
-                case OpCode.BUILD_VEC: {
-                    const count = readU16();
-                    const raw = this.popMany(count, loc);
-                    const kind = commonNumericKind(raw, loc);
-                    this.stack.push({ kind: "Vector", data: raw.map((el) => coerceToKind(el, kind, loc)), elemKind: kind });
-                    break;
-                }
-                case OpCode.BUILD_MAT: {
-                    const rows = readU16();
-                    const cols = readU16();
-                    const raw = this.popMany(rows * cols, loc);
-                    const kind = commonNumericKind(raw, loc);
-                    this.stack.push({
-                        kind: "Matrix",
-                        rows,
-                        cols,
-                        data: raw.map((el) => coerceToKind(el, kind, loc)),
-                    });
-                    break;
-                }
-                case OpCode.INDEX_GET: {
-                    const idxCount = readU8();
-                    const indexes = this.popMany(idxCount, loc);
-                    const obj = this.pop(loc);
-                    this.stack.push(this.execIndexGet(obj, indexes, loc));
-                    break;
-                }
-                case OpCode.INDEX_SET: {
-                    const idxCount = readU8();
-                    const value = cloneValue(this.pop(loc));
-                    const indexes = this.popMany(idxCount, loc);
-                    const obj = this.pop(loc);
-                    this.execIndexSet(obj, indexes, value, loc);
-                    this.stack.push(cloneValue(value));
-                    break;
-                }
-                case OpCode.SLICE: {
-                    const flags = readU8();
-                    const endVal = (flags & 2) !== 0 ? this.pop(loc) : undefined;
-                    const startVal = (flags & 1) !== 0 ? this.pop(loc) : undefined;
-                    const obj = this.pop(loc);
-                    this.stack.push(this.execSlice(obj, startVal, endVal, loc));
-                    break;
-                }
-                case OpCode.ITER_INIT: {
-                    const iterable = this.pop(loc);
-                    this.stack.push({
-                        kind: "Iterator",
-                        items: toIterableItems(iterable, loc),
-                        index: 0,
-                    });
-                    break;
-                }
-                case OpCode.ITER_NEXT: {
-                    const dist = readU16();
-                    const iter = this.pop(loc);
-                    if (iter.kind !== "Iterator") {
-                        throw new RuntimeError("Corrupt bytecode: expected Iterator.", loc);
-                    }
-                    if (iter.index < iter.items.length) {
-                        this.stack.push(iter.items[iter.index++]);
-                    }
-                    else {
-                        frame.ip += dist;
-                    }
-                    break;
-                }
-                case OpCode.CLASS: {
-                    const name = readStringConst();
-                    this.stack.push({
-                        kind: "Class",
-                        klass: { name, methods: new Map() },
-                    });
-                    break;
-                }
-                case OpCode.INHERIT: {
-                    const sub = this.pop(loc);
-                    const sup = this.pop(loc);
-                    if (sub.kind !== "Class" || sup.kind !== "Class") {
-                        throw new RuntimeError("Corrupt bytecode: INHERIT expects two Class values.", loc);
-                    }
-                    sub.klass.parent = sup.klass;
-                    break;
-                }
-                case OpCode.FIELD_INIT: {
-                    const fnConst = chunk.constants[readU16()];
-                    const clsVal = this.peek(0, loc);
-                    if (!fnConst || fnConst.kind !== "Function" || clsVal.kind !== "Class") {
-                        throw new RuntimeError("Corrupt bytecode: invalid FIELD_INIT.", loc);
-                    }
-                    clsVal.klass.fieldInit = fnConst.proto;
-                    break;
-                }
-                case OpCode.METHOD: {
-                    const methodName = readStringConst();
-                    const methodVal = this.pop(loc);
-                    const clsVal = this.peek(0, loc);
-                    if (clsVal.kind !== "Class") {
-                        throw new RuntimeError("Corrupt bytecode: METHOD expects Class on stack.", loc);
-                    }
-                    clsVal.klass.methods.set(methodName, methodVal);
-                    break;
-                }
-                case OpCode.GET_PROP: {
-                    const prop = readStringConst();
-                    const obj = this.pop(loc);
-                    if (obj.kind === "Instance") {
-                        if (obj.fields.has(prop)) {
-                            this.stack.push(obj.fields.get(prop));
-                            break;
+                    case OpCode.GET_GLOBAL: {
+                        const name = readStringConst();
+                        const val = this.globals.get(name);
+                        if (val === undefined) {
+                            throw new RuntimeError(`Undefined global '${name}'.`, loc);
                         }
-                        const method = this.lookupClassMethod(obj.klass, prop);
-                        if (method) {
-                            if (!method.proto.hasParens) {
-                                this.pushCallFrame(method, [obj], loc);
-                                syncFrame();
+                        pushOrAutoInvoke(val, loc);
+                        break;
+                    }
+                    case OpCode.SET_GLOBAL: {
+                        const name = readStringConst();
+                        const val = cloneValue(this.pop(loc));
+                        this.globals.set(name, val);
+                        this.stack.push(cloneValue(val));
+                        break;
+                    }
+                    case OpCode.GET_SUPER: {
+                        const prop = readStringConst();
+                        const superVal = this.pop(loc);
+                        const receiver = this.pop(loc);
+                        if (superVal.kind !== "Class") {
+                            throw new RuntimeError("Corrupt bytecode: GET_SUPER expects Class.", loc);
+                        }
+                        const method = this.lookupClassMethod(superVal.klass, prop);
+                        if (!method) {
+                            throw new RuntimeError(`Superclass '${superVal.klass.name}' has no method '${prop}'.`, loc);
+                        }
+                        if (!method.proto.hasParens) {
+                            this.pushCallFrame(method, [receiver], loc);
+                            syncFrame();
+                        }
+                        else {
+                            this.stack.push({ kind: "BoundMethod", receiver, method });
+                        }
+                        break;
+                    }
+                    case OpCode.CONSTRUCT: {
+                        const initName = readStringConst();
+                        const argc = readU8();
+                        const args = this.popMany(argc, loc);
+                        const callee = this.pop(loc);
+                        if (callee.kind !== "Class") {
+                            throw new RuntimeError(`Cannot construct non-class value '${callee.kind}'.`, loc);
+                        }
+                        this.instantiateClass(callee.klass, initName, args, loc, syncFrame);
+                        break;
+                    }
+                    case OpCode.CAST_NUM: {
+                        const tag = readU8();
+                        this.stack.push(castNumeric(this.pop(loc), tag, loc));
+                        break;
+                    }
+                    case OpCode.JUMP: {
+                        const dist = readU16();
+                        frame.ip += dist;
+                        break;
+                    }
+                    case OpCode.JUMP_IF_FALSE: {
+                        const dist = readU16();
+                        const cond = this.pop(loc);
+                        if (cond.kind === "Boolean" && !cond.value)
+                            frame.ip += dist;
+                        break;
+                    }
+                    case OpCode.JUMP_IF_TRUE: {
+                        const dist = readU16();
+                        const cond = this.pop(loc);
+                        if (cond.kind === "Boolean" && cond.value)
+                            frame.ip += dist;
+                        break;
+                    }
+                    case OpCode.LOOP: {
+                        const dist = readU16();
+                        frame.ip -= dist;
+                        break;
+                    }
+                    case OpCode.PUSH_HANDLER: {
+                        const dist = readU16();
+                        this.handlers.push({
+                            frameDepth: this.frames.length,
+                            stackDepth: this.stack.length,
+                            catchIp: frame.ip + dist,
+                        });
+                        break;
+                    }
+                    case OpCode.POP_HANDLER: {
+                        this.handlers.pop();
+                        break;
+                    }
+                    case OpCode.THROW: {
+                        const errVal = this.pop(loc);
+                        this.throwValue(errVal, loc, syncFrame);
+                        break;
+                    }
+                    case OpCode.IS_INSTANCE: {
+                        const clsVal = this.pop(loc);
+                        const val = this.pop(loc);
+                        if (clsVal.kind !== "Class") {
+                            throw new RuntimeError("Corrupt bytecode: IS_INSTANCE expects Class.", loc, "Fatal");
+                        }
+                        let match = false;
+                        if (val.kind === "Instance") {
+                            for (let curr = val.klass; curr; curr = curr.parent) {
+                                if (curr === clsVal.klass) {
+                                    match = true;
+                                    break;
+                                }
                             }
-                            else {
-                                this.stack.push({ kind: "BoundMethod", receiver: obj, method });
+                        }
+                        this.stack.push(V.bool(match));
+                        break;
+                    }
+                    case OpCode.ADD:
+                    case OpCode.SUB:
+                    case OpCode.MUL:
+                    case OpCode.DIV:
+                    case OpCode.INT_DIV:
+                    case OpCode.MOD:
+                    case OpCode.POW:
+                    case OpCode.CROSS:
+                    case OpCode.BIT_AND:
+                    case OpCode.BIT_OR:
+                    case OpCode.BIT_XOR:
+                    case OpCode.SHL:
+                    case OpCode.SHR:
+                    case OpCode.UNION:
+                    case OpCode.INTER:
+                    case OpCode.SET_DIFF: {
+                        const b = this.pop(loc);
+                        const a = this.pop(loc);
+                        this.stack.push(execBinary(op, a, b, loc));
+                        break;
+                    }
+                    case OpCode.NEG:
+                        this.stack.push(negateValue(this.pop(loc), loc));
+                        break;
+                    case OpCode.POS:
+                        break;
+                    case OpCode.NOT: {
+                        const a = this.pop(loc);
+                        if (a.kind !== "Boolean")
+                            throw new RuntimeError("Expected Boolean for '!'.", loc);
+                        this.stack.push(V.bool(!a.value));
+                        break;
+                    }
+                    case OpCode.BIT_NOT: {
+                        const a = this.pop(loc);
+                        if (a.kind === "Int")
+                            this.stack.push(V.int(~a.value));
+                        else if (a.kind === "BigInt")
+                            this.stack.push(V.bigint(~a.value));
+                        else
+                            throw new RuntimeError("Expected integer for '~'.", loc);
+                        break;
+                    }
+                    case OpCode.FACTORIAL:
+                        this.stack.push(execFactorial(this.pop(loc), loc));
+                        break;
+                    case OpCode.EQ:
+                    case OpCode.NEQ:
+                    case OpCode.APPROX_EQ:
+                    case OpCode.LT:
+                    case OpCode.LE:
+                    case OpCode.GT:
+                    case OpCode.GE:
+                    case OpCode.IN: {
+                        const b = this.pop(loc);
+                        const a = this.pop(loc);
+                        this.stack.push(V.bool(execCompare(op, a, b, loc)));
+                        break;
+                    }
+                    case OpCode.APPROX_EQ_TOL: {
+                        const tolVal = this.pop(loc);
+                        const b = this.pop(loc);
+                        const a = this.pop(loc);
+                        if (!isNumVal(tolVal) || tolVal.kind === "Complex") {
+                            throw new RuntimeError(`Tolerance for '~=' must be a real number, got '${tolVal.kind}'.`, loc);
+                        }
+                        this.stack.push(V.bool(execApproxEqual(a, b, asNumber(tolVal), loc)));
+                        break;
+                    }
+                    case OpCode.BUILD_LIST: {
+                        const count = readU16();
+                        const elements = this.popMany(count, loc).map(cloneValue);
+                        this.stack.push({ kind: "List", elements });
+                        break;
+                    }
+                    case OpCode.BUILD_RANGE: {
+                        const flags = readU8();
+                        const inclusive = (flags & 1) !== 0;
+                        const hasStep = (flags & 2) !== 0;
+                        const stepVal = hasStep ? this.pop(loc) : undefined;
+                        const endVal = this.pop(loc);
+                        const startVal = this.pop(loc);
+                        this.stack.push(this.buildRange(startVal, endVal, stepVal, inclusive, loc));
+                        break;
+                    }
+                    case OpCode.BUILD_SET: {
+                        const count = readU16();
+                        const items = this.popMany(count, loc);
+                        const elements = new Map();
+                        for (const item of items) {
+                            const copy = cloneValue(item);
+                            elements.set(valueKey(copy), copy);
+                        }
+                        this.stack.push({ kind: "Set", elements });
+                        break;
+                    }
+                    case OpCode.BUILD_MAP: {
+                        const pairCount = readU16();
+                        const raw = this.popMany(pairCount * 2, loc);
+                        const entries = new Map();
+                        for (let i = 0; i < raw.length; i += 2) {
+                            entries.set(valueKey(raw[i]), { key: raw[i], value: cloneValue(raw[i + 1]) });
+                        }
+                        this.stack.push({ kind: "Map", entries });
+                        break;
+                    }
+                    case OpCode.BUILD_VEC: {
+                        const count = readU16();
+                        const raw = this.popMany(count, loc);
+                        const kind = commonNumericKind(raw, loc);
+                        this.stack.push({ kind: "Vector", data: raw.map((el) => coerceToKind(el, kind, loc)), elemKind: kind });
+                        break;
+                    }
+                    case OpCode.BUILD_MAT: {
+                        const rows = readU16();
+                        const cols = readU16();
+                        const raw = this.popMany(rows * cols, loc);
+                        const kind = commonNumericKind(raw, loc);
+                        this.stack.push({
+                            kind: "Matrix",
+                            rows,
+                            cols,
+                            data: raw.map((el) => coerceToKind(el, kind, loc)),
+                        });
+                        break;
+                    }
+                    case OpCode.INDEX_GET: {
+                        const idxCount = readU8();
+                        const indexes = this.popMany(idxCount, loc);
+                        const obj = this.pop(loc);
+                        this.stack.push(this.execIndexGet(obj, indexes, loc));
+                        break;
+                    }
+                    case OpCode.INDEX_SET: {
+                        const idxCount = readU8();
+                        const value = cloneValue(this.pop(loc));
+                        const indexes = this.popMany(idxCount, loc);
+                        const obj = this.pop(loc);
+                        this.execIndexSet(obj, indexes, value, loc);
+                        this.stack.push(cloneValue(value));
+                        break;
+                    }
+                    case OpCode.SLICE: {
+                        const flags = readU8();
+                        const endVal = (flags & 2) !== 0 ? this.pop(loc) : undefined;
+                        const startVal = (flags & 1) !== 0 ? this.pop(loc) : undefined;
+                        const obj = this.pop(loc);
+                        this.stack.push(this.execSlice(obj, startVal, endVal, loc));
+                        break;
+                    }
+                    case OpCode.ITER_INIT: {
+                        const iterable = this.pop(loc);
+                        this.stack.push({
+                            kind: "Iterator",
+                            items: toIterableItems(iterable, loc),
+                            index: 0,
+                        });
+                        break;
+                    }
+                    case OpCode.ITER_NEXT: {
+                        const dist = readU16();
+                        const iter = this.pop(loc);
+                        if (iter.kind !== "Iterator") {
+                            throw new RuntimeError("Corrupt bytecode: expected Iterator.", loc);
+                        }
+                        if (iter.index < iter.items.length) {
+                            this.stack.push(iter.items[iter.index++]);
+                        }
+                        else {
+                            frame.ip += dist;
+                        }
+                        break;
+                    }
+                    case OpCode.CLASS: {
+                        const name = readStringConst();
+                        this.stack.push({
+                            kind: "Class",
+                            klass: { name, methods: new Map() },
+                        });
+                        break;
+                    }
+                    case OpCode.INHERIT: {
+                        const sub = this.pop(loc);
+                        const sup = this.pop(loc);
+                        if (sub.kind !== "Class" || sup.kind !== "Class") {
+                            throw new RuntimeError("Corrupt bytecode: INHERIT expects two Class values.", loc);
+                        }
+                        sub.klass.parent = sup.klass;
+                        break;
+                    }
+                    case OpCode.FIELD_INIT: {
+                        const fnConst = chunk.constants[readU16()];
+                        const clsVal = this.peek(0, loc);
+                        if (!fnConst || fnConst.kind !== "Function" || clsVal.kind !== "Class") {
+                            throw new RuntimeError("Corrupt bytecode: invalid FIELD_INIT.", loc);
+                        }
+                        clsVal.klass.fieldInit = fnConst.proto;
+                        break;
+                    }
+                    case OpCode.METHOD: {
+                        const methodName = readStringConst();
+                        const methodVal = this.pop(loc);
+                        const clsVal = this.peek(0, loc);
+                        if (clsVal.kind !== "Class") {
+                            throw new RuntimeError("Corrupt bytecode: METHOD expects Class on stack.", loc);
+                        }
+                        clsVal.klass.methods.set(methodName, methodVal);
+                        break;
+                    }
+                    case OpCode.GET_PROP: {
+                        const prop = readStringConst();
+                        const obj = this.pop(loc);
+                        if (obj.kind === "Instance") {
+                            if (obj.fields.has(prop)) {
+                                this.stack.push(obj.fields.get(prop));
+                                break;
                             }
-                            break;
+                            const method = this.lookupClassMethod(obj.klass, prop);
+                            if (method) {
+                                if (!method.proto.hasParens) {
+                                    this.pushCallFrame(method, [obj], loc);
+                                    syncFrame();
+                                }
+                                else {
+                                    this.stack.push({ kind: "BoundMethod", receiver: obj, method });
+                                }
+                                break;
+                            }
                         }
+                        this.stack.push(getBuiltinProp(obj, prop, loc));
+                        break;
                     }
-                    this.stack.push(getBuiltinProp(obj, prop, loc));
-                    break;
-                }
-                case OpCode.SET_PROP: {
-                    const prop = readStringConst();
-                    const val = cloneValue(this.pop(loc));
-                    const obj = this.pop(loc);
-                    if (obj.kind !== "Instance") {
-                        throw new RuntimeError(`Cannot set property '${prop}' on '${obj.kind}'.`, loc);
-                    }
-                    obj.fields.set(prop, val);
-                    this.stack.push(cloneValue(val));
-                    break;
-                }
-                case OpCode.CLOSURE: {
-                    const fnConst = chunk.constants[readU16()];
-                    if (!fnConst || fnConst.kind !== "Function") {
-                        throw new RuntimeError("Corrupt bytecode: expected Function prototype.", loc);
-                    }
-                    const upvalues = fnConst.proto.upvalues.map((desc) => desc.isLocal
-                        ? { locals: frame.locals, slot: desc.index }
-                        : frame.closure.upvalues[desc.index]);
-                    this.stack.push({ kind: "Function", proto: fnConst.proto, upvalues });
-                    break;
-                }
-                case OpCode.CALL: {
-                    const argc = readU8();
-                    const args = this.popMany(argc, loc);
-                    const callee = this.pop(loc);
-                    if (callee.kind === "NativeFunc") {
-                        this.stack.push(callee.fn(args));
-                    }
-                    else if (callee.kind === "Function") {
-                        this.pushCallFrame(callee, args.map(cloneValue), loc);
-                        syncFrame();
-                    }
-                    else if (callee.kind === "BoundMethod") {
-                        if (callee.method.kind !== "Function") {
-                            throw new RuntimeError("Corrupt BoundMethod.", loc);
+                    case OpCode.SET_PROP: {
+                        const prop = readStringConst();
+                        const val = cloneValue(this.pop(loc));
+                        const obj = this.pop(loc);
+                        if (obj.kind !== "Instance") {
+                            throw new RuntimeError(`Cannot set property '${prop}' on '${obj.kind}'.`, loc);
                         }
-                        this.pushCallFrame(callee.method, [callee.receiver, ...args.map(cloneValue)], loc);
+                        obj.fields.set(prop, val);
+                        this.stack.push(cloneValue(val));
+                        break;
+                    }
+                    case OpCode.CLOSURE: {
+                        const fnConst = chunk.constants[readU16()];
+                        if (!fnConst || fnConst.kind !== "Function") {
+                            throw new RuntimeError("Corrupt bytecode: expected Function prototype.", loc);
+                        }
+                        const upvalues = fnConst.proto.upvalues.map((desc) => desc.isLocal
+                            ? { locals: frame.locals, slot: desc.index }
+                            : frame.closure.upvalues[desc.index]);
+                        this.stack.push({ kind: "Function", proto: fnConst.proto, upvalues });
+                        break;
+                    }
+                    case OpCode.CALL: {
+                        const argc = readU8();
+                        const args = this.popMany(argc, loc);
+                        const callee = this.pop(loc);
+                        if (callee.kind === "NativeFunc") {
+                            this.stack.push(callee.fn(args));
+                        }
+                        else if (callee.kind === "Function") {
+                            this.pushCallFrame(callee, args.map(cloneValue), loc);
+                            syncFrame();
+                        }
+                        else if (callee.kind === "BoundMethod") {
+                            if (callee.method.kind !== "Function") {
+                                throw new RuntimeError("Corrupt BoundMethod.", loc);
+                            }
+                            this.pushCallFrame(callee.method, [callee.receiver, ...args.map(cloneValue)], loc);
+                            syncFrame();
+                        }
+                        else if (callee.kind === "Class") {
+                            this.instantiateClass(callee.klass, "init$()", args, loc, syncFrame);
+                        }
+                        else {
+                            throw new RuntimeError(`Cannot call value of type '${callee.kind}'.`, loc);
+                        }
+                        break;
+                    }
+                    case OpCode.IMPORT_BUILTIN: {
+                        const modName = readStringConst();
+                        loadBuiltinModule(modName, this.globals, this.stdout, loc);
+                        break;
+                    }
+                    case OpCode.RETURN: {
+                        const result = this.stack.pop() ?? V.void;
+                        const finished = this.frames.pop();
+                        while (this.handlers.length > 0 &&
+                            this.handlers[this.handlers.length - 1].frameDepth > this.frames.length) {
+                            this.handlers.pop();
+                        }
+                        this.stack.length = finished.stackBase;
+                        if (this.frames.length === 0)
+                            return result;
+                        if (!finished.discardReturn) {
+                            this.stack.push(finished.returnOverride ?? cloneValue(result));
+                        }
                         syncFrame();
+                        break;
                     }
-                    else if (callee.kind === "Class") {
-                        this.instantiateClass(callee.klass, "init$()", args, loc, syncFrame);
-                    }
-                    else {
-                        throw new RuntimeError(`Cannot call value of type '${callee.kind}'.`, loc);
-                    }
-                    break;
+                    default:
+                        throw new RuntimeError(`Opcode '${OpCode[op] ?? op}' not implemented yet.`, loc);
                 }
-                case OpCode.IMPORT_BUILTIN: {
-                    const modName = readStringConst();
-                    loadBuiltinModule(modName, this.globals, this.stdout, loc);
-                    break;
+            }
+            catch (err) {
+                if (err instanceof RuntimeError &&
+                    err.errorKind !== "Fatal" &&
+                    this.handlers.length > 0) {
+                    const errObj = this.makeBuiltinErrorInstance(err.errorKind, err.detail);
+                    this.throwValue(errObj, err.loc, syncFrame);
+                    continue;
                 }
-                case OpCode.RETURN: {
-                    const result = this.stack.pop() ?? V.void;
-                    const finished = this.frames.pop();
-                    this.stack.length = finished.stackBase;
-                    if (this.frames.length === 0)
-                        return result;
-                    if (!finished.discardReturn) {
-                        this.stack.push(finished.returnOverride ?? cloneValue(result));
-                    }
-                    syncFrame();
-                    break;
-                }
-                default:
-                    throw new RuntimeError(`Opcode '${OpCode[op] ?? op}' not implemented yet.`, loc);
+                throw err;
             }
         }
         return V.void;
@@ -585,10 +640,10 @@ export class VM {
             const end = asBigInt(endVal);
             const step = stepVal ? asBigInt(stepVal) : 1n;
             if (step === 0n)
-                throw new RuntimeError("Range step cannot be zero.", loc);
+                throw new RuntimeError("Range step cannot be zero.", loc, "ValueError");
             for (let cur = start; step > 0n ? (inclusive ? cur <= end : cur < end) : inclusive ? cur >= end : cur > end; cur += step) {
                 if (elements.length >= this.maxSteps) {
-                    throw new RuntimeError("Range exceeded maximum allowed length.", loc);
+                    throw new RuntimeError("Range exceeded maximum allowed length.", loc, "Fatal");
                 }
                 elements.push(V.bigint(cur));
             }
@@ -602,7 +657,7 @@ export class VM {
         const wrap = (n) => kind === "Int" ? V.int(n) : kind === "Float" ? V.float(n) : V.double(n);
         for (let cur = start; step > 0 ? (inclusive ? cur <= end + 1e-12 : cur < end - 1e-12) : inclusive ? cur >= end - 1e-12 : cur > end + 1e-12; cur += step) {
             if (elements.length >= this.maxSteps) {
-                throw new RuntimeError("Range exceeded maximum allowed length.", loc);
+                throw new RuntimeError("Range exceeded maximum allowed length.", loc, "Fatal");
             }
             elements.push(wrap(cur));
         }
@@ -612,42 +667,42 @@ export class VM {
         if (obj.kind === "List" || obj.kind === "Deque") {
             const idx = asIndex(indexes[0], loc);
             if (idx < 0 || idx >= obj.elements.length) {
-                throw new RuntimeError(`Index ${idx} out of bounds (length ${obj.elements.length}).`, loc);
+                throw new RuntimeError(`Index ${idx} out of bounds (length ${obj.elements.length}).`, loc, "BoundsError");
             }
             return obj.elements[idx];
         }
         if (obj.kind === "Vector") {
             const idx = asIndex(indexes[0], loc);
             if (idx < 0 || idx >= obj.data.length) {
-                throw new RuntimeError(`Vector index ${idx} out of bounds (length ${obj.data.length}).`, loc);
+                throw new RuntimeError(`Vector index ${idx} out of bounds (length ${obj.data.length}).`, loc, "BoundsError");
             }
             return obj.data[idx];
         }
         if (obj.kind === "Matrix") {
             const r = asIndex(indexes[0], loc);
             if (r < 0 || r >= obj.rows) {
-                throw new RuntimeError(`Matrix row ${r} out of bounds (rows ${obj.rows}).`, loc);
+                throw new RuntimeError(`Matrix row ${r} out of bounds (rows ${obj.rows}).`, loc, "BoundsError");
             }
             if (indexes.length === 1) {
                 return { kind: "Vector", data: obj.data.slice(r * obj.cols, (r + 1) * obj.cols) };
             }
             const c = asIndex(indexes[1], loc);
             if (c < 0 || c >= obj.cols) {
-                throw new RuntimeError(`Matrix column ${c} out of bounds (cols ${obj.cols}).`, loc);
+                throw new RuntimeError(`Matrix column ${c} out of bounds (cols ${obj.cols}).`, loc, "BoundsError");
             }
             return obj.data[r * obj.cols + c];
         }
         if (obj.kind === "Map") {
             const entry = obj.entries.get(valueKey(indexes[0]));
             if (!entry) {
-                throw new RuntimeError(`Key '${valueToString(indexes[0])}' not found in Map.`, loc);
+                throw new RuntimeError(`Key '${valueToString(indexes[0])}' not found in Map.`, loc, "BoundsError");
             }
             return entry.value;
         }
         if (obj.kind === "String") {
             const idx = asIndex(indexes[0], loc);
             if (idx < 0 || idx >= obj.value.length) {
-                throw new RuntimeError(`String index ${idx} out of bounds (length ${obj.value.length}).`, loc);
+                throw new RuntimeError(`String index ${idx} out of bounds (length ${obj.value.length}).`, loc, "BoundsError");
             }
             return V.str(obj.value[idx]);
         }
@@ -677,7 +732,7 @@ export class VM {
             }
             if (indexes.length === 1) {
                 if (value.kind !== "Vector" || value.data.length !== obj.cols) {
-                    throw new RuntimeError(`Expected Vector of length ${obj.cols} for matrix row assignment.`, loc);
+                    throw new RuntimeError(`Expected Vector of length ${obj.cols} for matrix row assignment.`, loc, "ValueError");
                 }
                 for (let c = 0; c < obj.cols; c++)
                     obj.data[r * obj.cols + c] = value.data[c];
@@ -710,5 +765,28 @@ export class VM {
             return V.str(obj.value.slice(start, end));
         }
         throw new RuntimeError(`Cannot slice '${obj.kind}'.`, loc);
+    }
+    makeBuiltinErrorInstance(kind, message) {
+        const clsVal = this.globals.get(kind) ?? this.globals.get("Error");
+        if (!clsVal || clsVal.kind !== "Class") {
+            throw new RuntimeError(message, NO_LOC, "Fatal");
+        }
+        return {
+            kind: "Instance",
+            klass: clsVal.klass,
+            fields: new Map([["message", V.str(message)]]),
+        };
+    }
+    throwValue(errVal, loc, syncFrame) {
+        if (this.handlers.length === 0) {
+            const detail = valueToString(errVal);
+            throw new RuntimeError(`Uncaught ${detail}`, loc, "Fatal");
+        }
+        const handler = this.handlers.pop();
+        this.frames.length = handler.frameDepth;
+        this.stack.length = handler.stackDepth;
+        syncFrame();
+        this.frames[this.frames.length - 1].ip = handler.catchIp;
+        this.stack.push(errVal);
     }
 }

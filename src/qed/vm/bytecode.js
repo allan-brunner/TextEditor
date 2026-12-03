@@ -65,32 +65,36 @@ export var OpCode;
     OpCode[OpCode["JUMP_IF_FALSE"] = 47] = "JUMP_IF_FALSE";
     OpCode[OpCode["JUMP_IF_TRUE"] = 48] = "JUMP_IF_TRUE";
     OpCode[OpCode["LOOP"] = 49] = "LOOP";
+    OpCode[OpCode["PUSH_HANDLER"] = 50] = "PUSH_HANDLER";
+    OpCode[OpCode["POP_HANDLER"] = 51] = "POP_HANDLER";
+    OpCode[OpCode["THROW"] = 52] = "THROW";
+    OpCode[OpCode["IS_INSTANCE"] = 53] = "IS_INSTANCE";
     // Collections, vectors and matrices
-    OpCode[OpCode["BUILD_LIST"] = 50] = "BUILD_LIST";
-    OpCode[OpCode["BUILD_RANGE"] = 51] = "BUILD_RANGE";
-    OpCode[OpCode["BUILD_SET"] = 52] = "BUILD_SET";
-    OpCode[OpCode["BUILD_MAP"] = 53] = "BUILD_MAP";
-    OpCode[OpCode["BUILD_VEC"] = 54] = "BUILD_VEC";
-    OpCode[OpCode["BUILD_MAT"] = 55] = "BUILD_MAT";
-    OpCode[OpCode["INDEX_GET"] = 56] = "INDEX_GET";
-    OpCode[OpCode["INDEX_SET"] = 57] = "INDEX_SET";
-    OpCode[OpCode["SLICE"] = 58] = "SLICE";
-    OpCode[OpCode["ITER_INIT"] = 59] = "ITER_INIT";
-    OpCode[OpCode["ITER_NEXT"] = 60] = "ITER_NEXT";
+    OpCode[OpCode["BUILD_LIST"] = 54] = "BUILD_LIST";
+    OpCode[OpCode["BUILD_RANGE"] = 55] = "BUILD_RANGE";
+    OpCode[OpCode["BUILD_SET"] = 56] = "BUILD_SET";
+    OpCode[OpCode["BUILD_MAP"] = 57] = "BUILD_MAP";
+    OpCode[OpCode["BUILD_VEC"] = 58] = "BUILD_VEC";
+    OpCode[OpCode["BUILD_MAT"] = 59] = "BUILD_MAT";
+    OpCode[OpCode["INDEX_GET"] = 60] = "INDEX_GET";
+    OpCode[OpCode["INDEX_SET"] = 61] = "INDEX_SET";
+    OpCode[OpCode["SLICE"] = 62] = "SLICE";
+    OpCode[OpCode["ITER_INIT"] = 63] = "ITER_INIT";
+    OpCode[OpCode["ITER_NEXT"] = 64] = "ITER_NEXT";
     // Functions and classes
-    OpCode[OpCode["CLOSURE"] = 61] = "CLOSURE";
-    OpCode[OpCode["CALL"] = 62] = "CALL";
-    OpCode[OpCode["RETURN"] = 63] = "RETURN";
-    OpCode[OpCode["CLASS"] = 64] = "CLASS";
-    OpCode[OpCode["INHERIT"] = 65] = "INHERIT";
-    OpCode[OpCode["METHOD"] = 66] = "METHOD";
-    OpCode[OpCode["FIELD_INIT"] = 67] = "FIELD_INIT";
-    OpCode[OpCode["GET_PROP"] = 68] = "GET_PROP";
-    OpCode[OpCode["SET_PROP"] = 69] = "SET_PROP";
-    OpCode[OpCode["GET_SUPER"] = 70] = "GET_SUPER";
-    OpCode[OpCode["CONSTRUCT"] = 71] = "CONSTRUCT";
-    OpCode[OpCode["INVOKE"] = 72] = "INVOKE";
-    OpCode[OpCode["IMPORT_BUILTIN"] = 73] = "IMPORT_BUILTIN";
+    OpCode[OpCode["CLOSURE"] = 65] = "CLOSURE";
+    OpCode[OpCode["CALL"] = 66] = "CALL";
+    OpCode[OpCode["RETURN"] = 67] = "RETURN";
+    OpCode[OpCode["CLASS"] = 68] = "CLASS";
+    OpCode[OpCode["INHERIT"] = 69] = "INHERIT";
+    OpCode[OpCode["METHOD"] = 70] = "METHOD";
+    OpCode[OpCode["FIELD_INIT"] = 71] = "FIELD_INIT";
+    OpCode[OpCode["GET_PROP"] = 72] = "GET_PROP";
+    OpCode[OpCode["SET_PROP"] = 73] = "SET_PROP";
+    OpCode[OpCode["GET_SUPER"] = 74] = "GET_SUPER";
+    OpCode[OpCode["CONSTRUCT"] = 75] = "CONSTRUCT";
+    OpCode[OpCode["INVOKE"] = 76] = "INVOKE";
+    OpCode[OpCode["IMPORT_BUILTIN"] = 77] = "IMPORT_BUILTIN";
 })(OpCode || (OpCode = {}));
 export const OPCODE_INFO = {
     [OpCode.CONST]: { name: "CONST", operands: "const16" },
@@ -143,6 +147,10 @@ export const OPCODE_INFO = {
     [OpCode.JUMP_IF_FALSE]: { name: "JUMP_IF_FALSE", operands: "jump16" },
     [OpCode.JUMP_IF_TRUE]: { name: "JUMP_IF_TRUE", operands: "jump16" },
     [OpCode.LOOP]: { name: "LOOP", operands: "loop16" },
+    [OpCode.PUSH_HANDLER]: { name: "PUSH_HANDLER", operands: "jump16" },
+    [OpCode.POP_HANDLER]: { name: "POP_HANDLER", operands: "none" },
+    [OpCode.THROW]: { name: "THROW", operands: "none" },
+    [OpCode.IS_INSTANCE]: { name: "IS_INSTANCE", operands: "none" },
     [OpCode.BUILD_LIST]: { name: "BUILD_LIST", operands: "u16" },
     [OpCode.BUILD_RANGE]: { name: "BUILD_RANGE", operands: "u8" },
     [OpCode.BUILD_SET]: { name: "BUILD_SET", operands: "u16" },

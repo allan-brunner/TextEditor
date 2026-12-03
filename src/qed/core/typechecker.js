@@ -1,8 +1,65 @@
 import { TokenType } from "./token.js";
 import { Scope } from "./scope.js";
-import { Types, commonType, isAssignable, isInteger, isNumeric, isOrdered, isOrderedNumeric, mangleFuncName, optionalOf, paramsEqual, promoteInteger, promoteNumeric, typeEquals, typeToString, unwrapOptional, isRepresentationSubtype } from "./types.js";
+import { Types, commonType, isAssignable, isThrowsCompatible, isInteger, isNumeric, isOrdered, isOrderedNumeric, mangleFuncName, optionalOf, paramsEqual, promoteInteger, promoteNumeric, typeEquals, typeToString, unwrapOptional, isRepresentationSubtype } from "./types.js";
 import { BUILTIN_MODULES, BUILTIN_MODULE_DOCS, BUILTIN_TYPE_DOCS, COLLECTION_CONSTRUCTOR_DOCS, lookupBuiltinMemberInfo } from "./builtins.js";
 import { QEDError, TypeCheckError } from "./diagnostics.js";
+const SYNTH_TOKEN = {
+    type: TokenType.IDENT,
+    lexeme: "Error",
+    line: 1,
+    column: 1,
+};
+function makeBuiltinErrorClasses() {
+    const errInits = [
+        {
+            params: [Types.String],
+            returnType: Types.Void,
+            hasParens: true,
+            mangledName: mangleFuncName("init", [Types.String]),
+            token: SYNTH_TOKEN,
+            doc: "Creates an error with a descriptive message.",
+        },
+        {
+            params: [],
+            returnType: Types.Void,
+            hasParens: true,
+            mangledName: mangleFuncName("init", []),
+            token: SYNTH_TOKEN,
+            doc: "Creates an error with an empty message.",
+        },
+    ];
+    const errorCls = {
+        name: "Error",
+        doc: "Base class for all throwable errors in QED.",
+        fields: new Map([
+            [
+                "message",
+                {
+                    type: Types.String,
+                    isConst: true,
+                    token: SYNTH_TOKEN,
+                    declOrder: 0,
+                    doc: "Human-readable description of the error.",
+                },
+            ],
+        ]),
+        methods: new Map([["init", errInits]]),
+    };
+    const makeSub = (name, doc) => ({
+        name,
+        parent: "Error",
+        doc,
+        fields: new Map(),
+        methods: new Map(),
+    });
+    return new Map([
+        ["Error", errorCls],
+        ["MathError", makeSub("MathError", "Arithmetic or linear algebra failure (division by zero, singular matrix, negative factorial, etc.).")],
+        ["BoundsError", makeSub("BoundsError", "Index out of bounds or missing Map key.")],
+        ["ValueError", makeSub("ValueError", "Invalid value or empty Optional unwrap.")],
+    ]);
+}
+const BUILTIN_ERROR_CLASSES = makeBuiltinErrorClasses();
 export class TypeChecker {
     scope = new Scope();
     moduleLoader;
@@ -13,6 +70,8 @@ export class TypeChecker {
     funcStack = [];
     classes = new Map();
     currentClass;
+    tryCatchStack = [];
+    inFinallyDepth = 0;
     exprTypes = new Map();
     loadedModules = new Map();
     currentMethodName;
@@ -39,12 +98,42 @@ export class TypeChecker {
             }
         }
     }
+    commonClassAncestor = (a, b) => {
+        if (a === b)
+            return a;
+        const ancestorsA = new Set();
+        let curr = a;
+        while (curr) {
+            ancestorsA.add(curr);
+            curr = this.classes.get(curr)?.parent;
+        }
+        curr = b;
+        while (curr) {
+            if (ancestorsA.has(curr))
+                return curr;
+            curr = this.classes.get(curr)?.parent;
+        }
+        return undefined;
+    };
+    isErrorType(t) {
+        return t.kind === "Class" && (t.name === "Error" || this.isSubclass(t.name, "Error"));
+    }
+    isErrorCovered(errType, catchType) {
+        if (typeEquals(errType, catchType))
+            return true;
+        return (errType.kind === "Class" &&
+            catchType.kind === "Class" &&
+            this.isSubclass(errType.name, catchType.name));
+    }
     constructor(options = {}) {
         this.moduleLoader = options.moduleLoader;
         this.moduleCache = options.moduleCache ?? new Map();
         this.loadingModules = options.loadingModules ?? new Set();
         this.collectIntelliSense = options.collectIntelliSense ?? false;
         this.completionProbe = options.completionProbe;
+        for (const [name, info] of BUILTIN_ERROR_CLASSES) {
+            this.classes.set(name, info);
+        }
     }
     checkProgram(stmts) {
         this.loadedModules.clear();
@@ -153,6 +242,12 @@ export class TypeChecker {
                 if (overridden && m.returnType && overridden.returnType) {
                     if (!isRepresentationSubtype(m.returnType, overridden.returnType, this.isSubclass)) {
                         this.diagnostics.push(new TypeCheckError(`Override '${cls.name}.${methodName}' returns '${typeToString(m.returnType)}', which is not assignable to superclass return type '${typeToString(overridden.returnType)}'.`, m.token).toDiagnostic());
+                    }
+                    if (overridden && !isThrowsCompatible(m.throwsType, overridden.throwsType, this.isSubclass)) {
+                        const expected = overridden.throwsType
+                            ? `'throws ${typeToString(overridden.throwsType)}'`
+                            : "non-throwing";
+                        this.diagnostics.push(new TypeCheckError(`Override '${cls.name}.${methodName}' declares 'throws ${typeToString(m.throwsType)}', which is incompatible with ${expected} superclass method.`, m.token).toDiagnostic());
                     }
                 }
             }
@@ -276,20 +371,29 @@ export class TypeChecker {
             return this.resolveTypeNode(p.typeAnnotation);
         });
     }
+    resolveErrorType(node) {
+        const t = this.resolveTypeNode(node);
+        if (!this.isErrorType(t)) {
+            throw new TypeCheckError(`Error type must be 'Error' or a subclass of 'Error', got '${typeToString(t)}'.`, node.kind === "NamedType" ? node.name : SYNTH_TOKEN);
+        }
+        return t;
+    }
     hoistFuncSignature(stmt) {
         const name = stmt.identifier.lexeme;
         const params = this.resolveFuncParams(stmt);
         const hasParens = stmt.hasParens ?? true;
         const returnType = stmt.returnType ? this.resolveTypeNode(stmt.returnType, true) : undefined;
+        const throwsType = stmt.throwsType ? this.resolveErrorType(stmt.throwsType) : undefined;
         const mangledName = mangleFuncName(name, params);
         this.resolvedNames.set(stmt, mangledName);
-        const overload = { params, returnType, hasParens, mangledName, doc: stmt.docComment };
+        const overload = { params, returnType, throwsType, hasParens, mangledName, doc: stmt.docComment };
         const existing = this.scope.lookupOwn(name);
         if (!existing) {
             const fnType = {
                 kind: "Function",
                 params,
                 returnType: returnType ?? Types.Void,
+                throwsType,
                 hasParens,
             };
             this.scope.define(name, { type: fnType, isConst: true, overloads: [overload], doc: stmt.docComment });
@@ -338,6 +442,7 @@ export class TypeChecker {
                     : methodName === "init"
                         ? Types.Void
                         : undefined;
+                const throwsType = member.throwsType ? this.resolveErrorType(member.throwsType) : undefined;
                 const mangledName = mangleFuncName(methodName, params);
                 this.resolvedNames.set(member, mangledName);
                 const list = cls.methods.get(methodName) ?? [];
@@ -349,7 +454,7 @@ export class TypeChecker {
                         throw new TypeCheckError(`Duplicate overload for method '${cls.name}.${methodName}(${params.map(typeToString).join(", ")})'.`, member.identifier);
                     }
                 }
-                list.push({ params, returnType, hasParens, mangledName, token: member.identifier, doc: member.docComment });
+                list.push({ params, returnType, throwsType, hasParens, mangledName, token: member.identifier, doc: member.docComment });
                 cls.methods.set(methodName, list);
             }
         }
@@ -388,12 +493,19 @@ export class TypeChecker {
                 if (this.loopStack.length === 0) {
                     throw new TypeCheckError("'continue' can only be used inside a loop.", stmt.token);
                 }
+                const loop = this.loopStack[this.loopStack.length - 1];
+                if (loop.finallyDepth < this.inFinallyDepth) {
+                    throw new TypeCheckError(`'continue' cannot exit a 'finally' block.`, stmt.token);
+                }
                 return;
             }
             case "BreakStmt": {
                 const loop = this.loopStack[this.loopStack.length - 1];
                 if (!loop) {
                     throw new TypeCheckError("'break' can only be used inside a loop.", stmt.token);
+                }
+                if (loop.finallyDepth < this.inFinallyDepth) {
+                    throw new TypeCheckError(`'break' cannot exit a 'finally' block.`, stmt.token);
                 }
                 if (!stmt.returned) {
                     loop.hasBareBreak = true;
@@ -411,6 +523,9 @@ export class TypeChecker {
                 if (!fn) {
                     throw new TypeCheckError("'return' can only be used inside a function.", stmt.token);
                 }
+                if (this.inFinallyDepth > 0) {
+                    throw new TypeCheckError("'return' is not allowed inside a 'finally' block.", stmt.token);
+                }
                 const retType = stmt.returned
                     ? this.checkExpr(stmt.returned, fn.declaredReturn)
                     : Types.Void;
@@ -425,6 +540,14 @@ export class TypeChecker {
                 else {
                     fn.inferredReturns.push({ expr: stmt.returned, type: retType });
                 }
+                return;
+            }
+            case "ThrowStmt": {
+                const errType = this.checkExpr(stmt.value);
+                if (!this.isErrorType(errType)) {
+                    throw new TypeCheckError(`Cannot throw '${typeToString(errType)}'; thrown value must be 'Error' or a subclass of 'Error'.`, stmt.token);
+                }
+                this.recordThrownError(errType, stmt.token);
                 return;
             }
             case "FuncDecl": {
@@ -528,6 +651,7 @@ export class TypeChecker {
             : isMethod && name === "init"
                 ? Types.Void
                 : undefined;
+        const declaredThrows = stmt.throwsType ? this.resolveErrorType(stmt.throwsType) : undefined;
         const mangledName = mangleFuncName(name, paramTypes);
         this.resolvedNames.set(stmt, mangledName);
         const recordDeclHover = (retType) => {
@@ -535,7 +659,8 @@ export class TypeChecker {
                 ? `(${paramTypes.map(typeToString).join(", ")})`
                 : "";
             const owner = isMethod && this.currentClass ? `${this.currentClass.name}.` : "";
-            this.recordHover(stmt.identifier, isMethod ? "method" : "function", `func ${owner}${name}${paramsStr}: ${typeToString(retType)}`, stmt.docComment);
+            const throwStr = declaredThrows ? ` throws ${typeToString(declaredThrows)}` : "";
+            this.recordHover(stmt.identifier, isMethod ? "method" : "function", `func ${owner}${name}${paramsStr}: ${typeToString(retType)}${throwStr}`, stmt.docComment);
         };
         if (declaredReturn) {
             recordDeclHover(declaredReturn);
@@ -548,7 +673,7 @@ export class TypeChecker {
             : prevMethodName
                 ? "<closure>"
                 : undefined;
-        const fnCtx = { declaredReturn, inferredReturns: [] };
+        const fnCtx = { declaredReturn, declaredThrows, inferredReturns: [], unhandledThrows: [] };
         this.funcStack.push(fnCtx);
         const ownerTracker = !isMethod ? this.findTracker(prevScope) : undefined;
         if (ownerTracker) {
@@ -556,7 +681,11 @@ export class TypeChecker {
         }
         let bodyType;
         const prevLoops = this.loopStack;
+        const prevTryStack = this.tryCatchStack;
+        const prevFinallyDepth = this.inFinallyDepth;
         this.loopStack = [];
+        this.tryCatchStack = [];
+        this.inFinallyDepth = 0;
         try {
             stmt.params.forEach((param, i) => {
                 if (!this.scope.define(param.name.lexeme, { type: paramTypes[i], isConst: true })) {
@@ -573,6 +702,25 @@ export class TypeChecker {
             this.scope = prevScope;
             this.loopStack = prevLoops;
             this.currentMethodName = prevMethodName;
+            this.tryCatchStack = prevTryStack;
+            this.inFinallyDepth = prevFinallyDepth;
+        }
+        if (fnCtx.unhandledThrows.length > 0) {
+            let combinedName = declaredThrows?.kind === "Class" ? declaredThrows.name : undefined;
+            for (const u of fnCtx.unhandledThrows) {
+                if (u.type.kind === "Class") {
+                    combinedName = combinedName
+                        ? this.commonClassAncestor(combinedName, u.type.name)
+                        : u.type.name;
+                }
+            }
+            const suggestion = combinedName ?? "Error";
+            for (const u of fnCtx.unhandledThrows) {
+                const cur = declaredThrows
+                    ? `function '${name}' only declares 'throws ${typeToString(declaredThrows)}'`
+                    : `function '${name}' does not declare 'throws'`;
+                this.diagnostics.push(new TypeCheckError(`Unhandled error '${typeToString(u.type)}': ${cur}. Catch it or declare 'throws ${suggestion}'.`, u.token).toDiagnostic());
+            }
         }
         if (declaredReturn) {
             if (!isAssignable(bodyType, declaredReturn, this.isSubclass)) {
@@ -589,7 +737,7 @@ export class TypeChecker {
         if (allReturns.length > 0) {
             inferred = allReturns[0].type;
             for (let i = 1; i < allReturns.length; i++) {
-                const merged = commonType(inferred, allReturns[i].type, this.isSubclass);
+                const merged = commonType(inferred, allReturns[i].type, this.isSubclass, this.commonClassAncestor);
                 if (!merged) {
                     throw new TypeCheckError(`Incompatible return types in function '${name}': '${typeToString(inferred)}' and '${typeToString(allReturns[i].type)}'.`, stmt.identifier);
                 }
@@ -802,7 +950,7 @@ export class TypeChecker {
                 acc = elType;
             }
             else {
-                const merged = commonType(acc, elType, this.isSubclass);
+                const merged = commonType(acc, elType, this.isSubclass, this.commonClassAncestor);
                 if (!merged) {
                     throw new TypeCheckError(`Incompatible ${kind} element types: '${typeToString(acc)}' and '${typeToString(elType)}'.`, token);
                 }
@@ -973,7 +1121,7 @@ export class TypeChecker {
                         keyType = k;
                     }
                     else {
-                        const mergedK = commonType(keyType, k, this.isSubclass);
+                        const mergedK = commonType(keyType, k, this.isSubclass, this.commonClassAncestor);
                         if (!mergedK) {
                             throw new TypeCheckError(`Incompatible Map key types: '${typeToString(keyType)}' and '${typeToString(k)}'.`, expr.token);
                         }
@@ -988,7 +1136,7 @@ export class TypeChecker {
                         valType = v;
                     }
                     else {
-                        const mergedV = commonType(valType, v, this.isSubclass);
+                        const mergedV = commonType(valType, v, this.isSubclass, this.commonClassAncestor);
                         if (!mergedV) {
                             throw new TypeCheckError(`Incompatible Map value types: '${typeToString(valType)}' and '${typeToString(v)}'.`, expr.token);
                         }
@@ -1025,12 +1173,18 @@ export class TypeChecker {
                     if (chosen.returnType === undefined) {
                         throw new TypeCheckError(`Function '${expr.name}' is referenced before its return type is inferred; add an explicit return type.`, expr.token);
                     }
+                    if (!chosen.hasParens && chosen.throwsType) {
+                        this.recordThrownError(chosen.throwsType, expr.token);
+                    }
                     this.resolvedNames.set(expr, chosen.mangledName);
                     this.recordHover(expr.token, "function", this.formatOverloadSig(expr.name, chosen), chosen.doc);
                     this.recordHoistedRef(`fn:${chosen.mangledName}`, expr.name, owner, expr.token);
                     return chosen.hasParens
-                        ? { kind: "Function", params: chosen.params, returnType: chosen.returnType, hasParens: true }
+                        ? { kind: "Function", params: chosen.params, returnType: chosen.returnType, throwsType: chosen.throwsType, hasParens: true }
                         : chosen.returnType;
+                }
+                if (entry.type.kind === "Function" && entry.type.hasParens === false && entry.type.throwsType) {
+                    this.recordThrownError(entry.type.throwsType, expr.token);
                 }
                 this.recordHover(expr.token, entry.type.kind === "Function" ? "function" : entry.isConst ? "const" : "variable", entry.type.kind === "Function"
                     ? `func ${expr.name}: ${typeToString(entry.type)}`
@@ -1079,10 +1233,13 @@ export class TypeChecker {
                 if (chosen.returnType === undefined) {
                     throw new TypeCheckError(`Method '${prop}' is referenced before its return type is inferred; add an explicit return type.`, expr.name);
                 }
+                if (!chosen.hasParens && chosen.throwsType) {
+                    this.recordThrownError(chosen.throwsType, expr.name);
+                }
                 this.resolvedNames.set(expr, chosen.mangledName);
                 this.recordHover(expr.name, "method", this.formatOverloadSig(`${this.currentClass.parent}.${prop}`, chosen), chosen.doc);
                 return chosen.hasParens
-                    ? { kind: "Function", params: chosen.params, returnType: chosen.returnType, hasParens: true }
+                    ? { kind: "Function", params: chosen.params, returnType: chosen.returnType, throwsType: chosen.throwsType, hasParens: true }
                     : chosen.returnType;
             }
             case "MemberAccess": {
@@ -1116,6 +1273,8 @@ export class TypeChecker {
                     }
                     else {
                         const chosen = this.resolveOverload(initOverloads, expr.args, clsName, expr.token);
+                        if (chosen.throwsType)
+                            this.recordThrownError(chosen.throwsType, expr.token);
                         this.resolvedNames.set(expr, chosen.mangledName);
                         this.recordHover(expr.object.token, "class", this.formatOverloadSig(clsName, chosen, "class "), chosen.doc ?? clsInfo.doc);
                     }
@@ -1132,6 +1291,8 @@ export class TypeChecker {
                                 if (chosen.returnType === undefined) {
                                     throw new TypeCheckError(`Function '${expr.object.name}' is referenced before its return type is inferred; add an explicit return type.`, expr.object.token);
                                 }
+                                if (chosen.throwsType)
+                                    this.recordThrownError(chosen.throwsType, expr.token);
                                 this.resolvedNames.set(expr.object, chosen.mangledName);
                                 this.recordHover(expr.object.token, "function", this.formatOverloadSig(expr.object.name, chosen), chosen.doc);
                                 this.recordHoistedRef(`fn:${chosen.mangledName}`, expr.object.name, owner, expr.object.token);
@@ -1159,6 +1320,8 @@ export class TypeChecker {
                             if (chosen.returnType === undefined) {
                                 throw new TypeCheckError(`Method '${prop}' is referenced before its return type is inferred; add an explicit return type.`, expr.object.name);
                             }
+                            if (chosen.throwsType)
+                                this.recordThrownError(chosen.throwsType, expr.token);
                             this.resolvedNames.set(expr.object, chosen.mangledName);
                             this.recordHover(expr.object.name, "method", this.formatOverloadSig(`${objType.name}.${prop}`, chosen), chosen.doc);
                             return chosen.returnType;
@@ -1194,6 +1357,8 @@ export class TypeChecker {
                         if (chosen.returnType === undefined) {
                             throw new TypeCheckError(`Method '${prop}' is referenced before its return type is inferred; add an explicit return type.`, expr.object.name);
                         }
+                        if (chosen.throwsType)
+                            this.recordThrownError(chosen.throwsType, expr.token);
                         this.resolvedNames.set(expr.object, chosen.mangledName);
                         this.recordHover(expr.object.name, "method", this.formatOverloadSig(`${this.currentClass.parent}.${prop}`, chosen), chosen.doc);
                         return chosen.returnType;
@@ -1202,6 +1367,8 @@ export class TypeChecker {
                     if (callee.kind !== "Function") {
                         throw new TypeCheckError(`Cannot call value of non-function type '${typeToString(callee)}'.`, expr.token);
                     }
+                    if (callee.throwsType)
+                        this.recordThrownError(callee.throwsType, expr.token);
                     this.checkCallArgs(expr.args, callee.params, `super.${prop}`, expr.token);
                     return callee.returnType;
                 }
@@ -1402,7 +1569,8 @@ export class TypeChecker {
                     const last = expr.statements[expr.statements.length - 1];
                     if (last?.kind === "ReturnStmt" ||
                         last?.kind === "BreakStmt" ||
-                        last?.kind === "ContinueStmt") {
+                        last?.kind === "ContinueStmt" ||
+                        last?.kind === "ThrowStmt") {
                         this.validateInitOrder(blockTracker);
                         return Types.Never;
                     }
@@ -1425,7 +1593,7 @@ export class TypeChecker {
                 if (!expr.fail)
                     return Types.Void;
                 const failType = this.checkExpr(expr.fail, expected ?? successType);
-                const merged = commonType(successType, failType, this.isSubclass);
+                const merged = commonType(successType, failType, this.isSubclass, this.commonClassAncestor);
                 if (!merged) {
                     throw new TypeCheckError(`Incompatible 'if' branch types: '${typeToString(successType)}' vs '${typeToString(failType)}'.`, expr.token);
                 }
@@ -1442,6 +1610,7 @@ export class TypeChecker {
                     expectedValue: unwrapOptional(expected),
                     breaks: [],
                     hasBareBreak: false,
+                    finallyDepth: this.inFinallyDepth,
                 };
                 this.loopStack.push(loop);
                 try {
@@ -1461,6 +1630,7 @@ export class TypeChecker {
                     expectedValue: unwrapOptional(expected),
                     breaks: [],
                     hasBareBreak: false,
+                    finallyDepth: this.inFinallyDepth,
                 };
                 this.loopStack.push(loop);
                 try {
@@ -1499,7 +1669,7 @@ export class TypeChecker {
                         resultType = armType;
                     }
                     else {
-                        const merged = commonType(resultType, armType, this.isSubclass);
+                        const merged = commonType(resultType, armType, this.isSubclass, this.commonClassAncestor);
                         if (!merged) {
                             throw new TypeCheckError(`Incompatible 'match' arm types: '${typeToString(resultType)}' and '${typeToString(armType)}'.`, expr.token);
                         }
@@ -1521,6 +1691,66 @@ export class TypeChecker {
                 }
                 return resultType;
             }
+            case "Try": {
+                const catchErrorTypes = [];
+                for (const arm of expr.catches) {
+                    const errType = arm.errorType
+                        ? this.resolveErrorType(arm.errorType)
+                        : { kind: "Class", name: "Error" };
+                    if (catchErrorTypes.some((prev) => this.isErrorCovered(errType, prev))) {
+                        throw new TypeCheckError(`Unreachable catch arm for '${typeToString(errType)}': already covered by an earlier catch arm.`, arm.token);
+                    }
+                    catchErrorTypes.push(errType);
+                }
+                this.tryCatchStack.push(catchErrorTypes);
+                let tryType;
+                try {
+                    tryType = this.checkExpr(expr.body, expected);
+                }
+                finally {
+                    this.tryCatchStack.pop();
+                }
+                const branchResults = [
+                    { expr: expr.body, type: tryType },
+                ];
+                let merged = tryType;
+                for (let i = 0; i < expr.catches.length; i++) {
+                    const arm = expr.catches[i];
+                    const errType = catchErrorTypes[i];
+                    const prevScope = this.scope;
+                    this.scope = new Scope(prevScope);
+                    let armType;
+                    try {
+                        if (arm.binding) {
+                            this.scope.define(arm.binding.lexeme, { type: errType, isConst: true });
+                            this.recordHover(arm.binding, "variable", `const ${arm.binding.lexeme}: ${typeToString(errType)}`);
+                        }
+                        armType = this.checkExpr(arm.body, expected ?? merged);
+                    }
+                    finally {
+                        this.scope = prevScope;
+                    }
+                    branchResults.push({ expr: arm.body, type: armType });
+                    const next = commonType(merged, armType, this.isSubclass, this.commonClassAncestor);
+                    if (!next) {
+                        throw new TypeCheckError(`Incompatible 'try' / 'catch' branch types: '${typeToString(merged)}' and '${typeToString(armType)}'.`, arm.token);
+                    }
+                    merged = next;
+                }
+                for (const br of branchResults) {
+                    this.recordCoercion(br.expr, br.type, merged);
+                }
+                if (expr.finallyBlock) {
+                    this.inFinallyDepth++;
+                    try {
+                        this.checkExpr(expr.finallyBlock);
+                    }
+                    finally {
+                        this.inFinallyDepth--;
+                    }
+                }
+                return merged;
+            }
             case "Wildcard": {
                 throw new TypeCheckError("Wildcard '_' can only be used in 'match' patterns or 'for' loop bindings.", expr.token);
             }
@@ -1537,6 +1767,7 @@ export class TypeChecker {
                 kind: "Function",
                 params: node.params.map((p) => this.resolveTypeNode(p)),
                 returnType: this.resolveTypeNode(node.returnType, true),
+                ...(node.throwsType ? { throwsType: this.resolveErrorType(node.throwsType) } : {}),
             };
         }
         else {
@@ -1659,7 +1890,7 @@ export class TypeChecker {
         }
         let merged = loop.breaks[0].type;
         for (let i = 1; i < loop.breaks.length; i++) {
-            const next = commonType(merged, loop.breaks[i].type, this.isSubclass);
+            const next = commonType(merged, loop.breaks[i].type, this.isSubclass, this.commonClassAncestor);
             if (!next) {
                 throw new TypeCheckError(`Incompatible 'break' value types in loop: '${typeToString(merged)}' and '${typeToString(loop.breaks[i].type)}'.`, token);
             }
@@ -1790,7 +2021,8 @@ export class TypeChecker {
             const exact = candidates.filter((c) => c.hasParens &&
                 paramsEqual(c.params, target.params) &&
                 c.returnType !== undefined &&
-                isAssignable(c.returnType, target.returnType, this.isSubclass));
+                isAssignable(c.returnType, target.returnType, this.isSubclass) &&
+                isThrowsCompatible(c.throwsType, target.throwsType, this.isSubclass));
             if (exact.length === 1)
                 return exact[0];
         }
@@ -1842,10 +2074,13 @@ export class TypeChecker {
                 if (chosen.returnType === undefined) {
                     throw new TypeCheckError(`Method '${prop}' is referenced before its return type is inferred; add an explicit return type.`, expr.name);
                 }
+                if (!chosen.hasParens && chosen.throwsType) {
+                    this.recordThrownError(chosen.throwsType, expr.name);
+                }
                 this.resolvedNames.set(expr, chosen.mangledName);
                 this.recordHover(expr.name, "method", this.formatOverloadSig(`${objType.name}.${prop}`, chosen), chosen.doc);
                 return chosen.hasParens
-                    ? { kind: "Function", params: chosen.params, returnType: chosen.returnType, hasParens: true }
+                    ? { kind: "Function", params: chosen.params, returnType: chosen.returnType, throwsType: chosen.throwsType, hasParens: true }
                     : chosen.returnType;
             }
             const classBuiltinInfo = lookupBuiltinMemberInfo(objType, prop);
@@ -1921,7 +2156,8 @@ export class TypeChecker {
     formatOverloadSig(name, ov, prefix = "func ") {
         const params = ov.hasParens ? `(${ov.params.map(typeToString).join(", ")})` : "";
         const ret = ov.returnType ? `: ${typeToString(ov.returnType)}` : "";
-        return `${prefix}${name}${params}${ret}`;
+        const thr = ov.throwsType ? ` throws ${typeToString(ov.throwsType)}` : "";
+        return `${prefix}${name}${params}${ret}${thr}`;
     }
     recordHover(token, kind, signature, doc) {
         if (!this.collectIntelliSense)
@@ -1951,6 +2187,25 @@ export class TypeChecker {
             if (!typeEquals(fromBase.element, toBase.element) && toBase.element.kind === "Primitive") {
                 this.coercions.set(expr, toBase.element.name);
             }
+        }
+    }
+    recordThrownError(errType, token) {
+        // Covered by an enclosing `try / catch` inside the current function/scope?
+        for (let i = this.tryCatchStack.length - 1; i >= 0; i--) {
+            if (this.tryCatchStack[i].some((ct) => this.isErrorCovered(errType, ct))) {
+                return;
+            }
+        }
+        // Inside a field initializer (cannot declare `throws`)
+        if (this.initializingFieldOrder !== undefined) {
+            throw new TypeCheckError(`Unhandled error '${typeToString(errType)}' in field initializer; catch it with 'try / catch' or move initialization into 'init()'.`, token);
+        }
+        // Top-level scripts & REPL allow uncaught throws
+        const fn = this.funcStack[this.funcStack.length - 1];
+        if (!fn)
+            return;
+        if (!isThrowsCompatible(errType, fn.declaredThrows, this.isSubclass)) {
+            fn.unhandledThrows.push({ type: errType, token });
         }
     }
     createInitTracker(scope) {

@@ -3,8 +3,14 @@ import { NO_LOC, NumericTag, OpCode } from "./bytecode.js";
 import { V } from "./value.js";
 export const APPROX_EPSILON = 1e-9;
 export class RuntimeError extends QEDError {
-    constructor(message, loc = NO_LOC) {
+    loc;
+    errorKind;
+    detail;
+    constructor(message, loc = NO_LOC, errorKind = "Error") {
         super("runtime", message, loc.line, loc.column, 1, `Runtime error at ${loc.line}:${loc.column}: ${message}`);
+        this.loc = loc;
+        this.errorKind = errorKind;
+        this.detail = message;
     }
 }
 const NUM_RANK = {
@@ -219,6 +225,19 @@ export function valueToString(v, seen = new Set()) {
         case "BoundMethod":
             return `<bound method>`;
         case "Instance": {
+            let isError = false;
+            for (let curr = v.klass; curr; curr = curr.parent) {
+                if (curr.name === "Error") {
+                    isError = true;
+                    break;
+                }
+            }
+            if (isError) {
+                const msg = v.fields.get("message");
+                if (msg?.kind === "String") {
+                    return msg.value ? `${v.klass.name}: ${msg.value}` : v.klass.name;
+                }
+            }
             if (seen.has(v))
                 return `${v.klass.name} { ... }`;
             seen.add(v);
@@ -424,7 +443,7 @@ function complexPow(a, b) {
 export function execFactorial(v, loc) {
     if (v.kind === "Int") {
         if (v.value < 0)
-            throw new RuntimeError("Factorial is undefined for negative integers.", loc);
+            throw new RuntimeError("Factorial is undefined for negative integers.", loc, "MathError");
         let acc = 1;
         for (let i = 2; i <= v.value; i++)
             acc *= i;
@@ -432,7 +451,7 @@ export function execFactorial(v, loc) {
     }
     if (v.kind === "BigInt") {
         if (v.value < 0n)
-            throw new RuntimeError("Factorial is undefined for negative integers.", loc);
+            throw new RuntimeError("Factorial is undefined for negative integers.", loc, "MathError");
         let acc = 1n;
         for (let i = 2n; i <= v.value; i++)
             acc *= i;
@@ -467,11 +486,11 @@ export function execBinaryScalar(op, a, b, loc) {
             switch (op) {
                 case OpCode.INT_DIV:
                     if (y === 0n)
-                        throw new RuntimeError("Division by zero.", loc);
+                        throw new RuntimeError("Division by zero.", loc, "MathError");
                     return V.bigint(x / y);
                 case OpCode.MOD:
                     if (y === 0n)
-                        throw new RuntimeError("Modulo by zero.", loc);
+                        throw new RuntimeError("Modulo by zero.", loc, "MathError");
                     return V.bigint(x % y);
                 case OpCode.BIT_AND: return V.bigint(x & y);
                 case OpCode.BIT_OR: return V.bigint(x | y);
@@ -485,11 +504,11 @@ export function execBinaryScalar(op, a, b, loc) {
         switch (op) {
             case OpCode.INT_DIV:
                 if (y === 0)
-                    throw new RuntimeError("Division by zero.", loc);
+                    throw new RuntimeError("Division by zero.", loc, "MathError");
                 return V.int(Math.trunc(x / y));
             case OpCode.MOD:
                 if (y === 0)
-                    throw new RuntimeError("Modulo by zero.", loc);
+                    throw new RuntimeError("Modulo by zero.", loc, "MathError");
                 return V.int(x % y);
             case OpCode.BIT_AND: return V.int(x & y);
             case OpCode.BIT_OR: return V.int(x | y);
@@ -505,13 +524,13 @@ export function execBinaryScalar(op, a, b, loc) {
             const cb = asComplex(b);
             const denom = cb.re * cb.re + cb.im * cb.im;
             if (denom === 0)
-                throw new RuntimeError("Division by zero.", loc);
+                throw new RuntimeError("Division by zero.", loc, "MathError");
             return V.complex((ca.re * cb.re + ca.im * cb.im) / denom, (ca.im * cb.re - ca.re * cb.im) / denom);
         }
         const x = asNumber(a);
         const y = asNumber(b);
         if (y === 0)
-            throw new RuntimeError("Division by zero.", loc);
+            throw new RuntimeError("Division by zero.", loc, "MathError");
         return (target === "Float" ? V.float(x / y) : V.double(x / y));
     }
     if (target === "Complex") {
@@ -534,7 +553,7 @@ export function execBinaryScalar(op, a, b, loc) {
             case OpCode.MUL: return V.bigint(x * y);
             case OpCode.POW:
                 if (y < 0n)
-                    throw new RuntimeError("BigInt exponent cannot be negative.", loc);
+                    throw new RuntimeError("BigInt exponent cannot be negative.", loc, "MathError");
                 return V.bigint(x ** y);
         }
     }
@@ -552,7 +571,7 @@ export function execBinaryScalar(op, a, b, loc) {
 }
 export function dotProduct(a, b, loc) {
     if (a.data.length !== b.data.length) {
-        throw new RuntimeError(`Vector dimension mismatch: ${a.data.length} vs ${b.data.length}.`, loc);
+        throw new RuntimeError(`Vector dimension mismatch: ${a.data.length} vs ${b.data.length}.`, loc, "MathError");
     }
     if (a.data.length === 0) {
         return zeroOfKind(promotedKindName(vecElemKind(a), vecElemKind(b)));
@@ -566,7 +585,7 @@ export function dotProduct(a, b, loc) {
 }
 export function crossProduct(a, b, loc) {
     if (a.data.length !== 3 || b.data.length !== 3) {
-        throw new RuntimeError(`Cross product requires 3D vectors, got dimensions ${a.data.length} and ${b.data.length}.`, loc);
+        throw new RuntimeError(`Cross product requires 3D vectors, got dimensions ${a.data.length} and ${b.data.length}.`, loc, "MathError");
     }
     const [a0, a1, a2] = a.data;
     const [b0, b1, b2] = b.data;
@@ -577,7 +596,7 @@ export function crossProduct(a, b, loc) {
 }
 export function matMul(a, b, loc) {
     if (a.cols !== b.rows) {
-        throw new RuntimeError(`Matrix multiplication dimension mismatch: (${a.rows}x${a.cols}) * (${b.rows}x${b.cols}).`, loc);
+        throw new RuntimeError(`Matrix multiplication dimension mismatch: (${a.rows}x${a.cols}) * (${b.rows}x${b.cols}).`, loc, "MathError");
     }
     const data = new Array(a.rows * b.cols);
     for (let r = 0; r < a.rows; r++) {
@@ -603,7 +622,7 @@ export function matTranspose(m) {
 }
 export function matTrace(m, loc) {
     if (m.rows !== m.cols) {
-        throw new RuntimeError(`Trace requires a square matrix, got ${m.rows}x${m.cols}.`, loc);
+        throw new RuntimeError(`Trace requires a square matrix, got ${m.rows}x${m.cols}.`, loc, "MathError");
     }
     let acc = m.data[0];
     for (let i = 1; i < m.rows; i++) {
@@ -613,7 +632,7 @@ export function matTrace(m, loc) {
 }
 export function matDeterminant(m, loc) {
     if (m.rows !== m.cols) {
-        throw new RuntimeError(`Determinant requires a square matrix, got ${m.rows}x${m.cols}.`, loc);
+        throw new RuntimeError(`Determinant requires a square matrix, got ${m.rows}x${m.cols}.`, loc, "MathError");
     }
     const n = m.rows;
     const elemKind = commonNumericKind(m.data, loc);
@@ -692,7 +711,7 @@ export function matDeterminant(m, loc) {
 }
 export function matInverse(m, loc) {
     if (m.rows !== m.cols) {
-        throw new RuntimeError(`Matrix inverse requires a square matrix, got ${m.rows}x${m.cols}.`, loc);
+        throw new RuntimeError(`Matrix inverse requires a square matrix, got ${m.rows}x${m.cols}.`, loc, "MathError");
     }
     const n = m.rows;
     const isComplex = m.data.some((x) => x.kind === "Complex");
@@ -712,7 +731,7 @@ export function matInverse(m, loc) {
                 }
             }
             if (maxMag < 1e-12) {
-                throw new RuntimeError("Matrix is singular and cannot be inverted.", loc);
+                throw new RuntimeError("Matrix is singular and cannot be inverted.", loc, "MathError");
             }
             if (pivot !== col)
                 [aug[col], aug[pivot]] = [aug[pivot], aug[col]];
@@ -757,7 +776,7 @@ export function matInverse(m, loc) {
                 pivot = r;
         }
         if (Math.abs(aug[pivot][col]) < 1e-12) {
-            throw new RuntimeError("Matrix is singular and cannot be inverted.", loc);
+            throw new RuntimeError("Matrix is singular and cannot be inverted.", loc, "MathError");
         }
         if (pivot !== col)
             [aug[col], aug[pivot]] = [aug[pivot], aug[col]];
@@ -782,7 +801,7 @@ export function matInverse(m, loc) {
 }
 export function matPower(m, exp, loc) {
     if (m.rows !== m.cols) {
-        throw new RuntimeError(`Matrix exponentiation requires a square matrix, got ${m.rows}x${m.cols}.`, loc);
+        throw new RuntimeError(`Matrix exponentiation requires a square matrix, got ${m.rows}x${m.cols}.`, loc, "MathError");
     }
     const n = m.rows;
     const targetKind = commonNumericKind(m.data, loc) === "Complex" ? "Complex" : "Double";
@@ -817,7 +836,7 @@ export function matPower(m, exp, loc) {
     return acc;
 }
 export function execBinary(op, a, b, loc) {
-    if (op === OpCode.ADD && a.kind === "String" || b.kind === "String") {
+    if (op === OpCode.ADD && (a.kind === "String" || b.kind === "String")) {
         return V.str(valueToString(a) + valueToString(b));
     }
     // Scalar + Scalar
@@ -827,7 +846,7 @@ export function execBinary(op, a, b, loc) {
     // Vector +/- Vector
     if ((op === OpCode.ADD || op === OpCode.SUB) && a.kind === "Vector" && b.kind === "Vector") {
         if (a.data.length !== b.data.length) {
-            throw new RuntimeError(`Vector dimension mismatch: ${a.data.length} vs ${b.data.length}.`, loc);
+            throw new RuntimeError(`Vector dimension mismatch: ${a.data.length} vs ${b.data.length}.`, loc, "MathError");
         }
         return {
             kind: "Vector",
@@ -838,7 +857,7 @@ export function execBinary(op, a, b, loc) {
     // Matrix +/- Matrix
     if ((op === OpCode.ADD || op === OpCode.SUB) && a.kind === "Matrix" && b.kind === "Matrix") {
         if (a.rows !== b.rows || a.cols !== b.cols) {
-            throw new RuntimeError(`Matrix dimension mismatch: (${a.rows}x${a.cols}) vs (${b.rows}x${b.cols}).`, loc);
+            throw new RuntimeError(`Matrix dimension mismatch: (${a.rows}x${a.cols}) vs (${b.rows}x${b.cols}).`, loc, "MathError");
         }
         return {
             kind: "Matrix",
@@ -884,7 +903,7 @@ export function execBinary(op, a, b, loc) {
         }
         if (a.kind === "Matrix" && b.kind === "Vector") {
             if (a.cols !== b.data.length) {
-                throw new RuntimeError(`Matrix * Vector dimension mismatch: (${a.rows}x${a.cols}) * (${b.data.length}).`, loc);
+                throw new RuntimeError(`Matrix * Vector dimension mismatch: (${a.rows}x${a.cols}) * (${b.data.length}).`, loc, "MathError");
             }
             const data = new Array(a.rows);
             for (let r = 0; r < a.rows; r++) {
@@ -899,7 +918,7 @@ export function execBinary(op, a, b, loc) {
         }
         if (a.kind === "Vector" && b.kind === "Matrix") {
             if (a.data.length !== b.rows) {
-                throw new RuntimeError(`Vector * Matrix dimension mismatch: (${a.data.length}) * (${b.rows}x${b.cols}).`, loc);
+                throw new RuntimeError(`Vector * Matrix dimension mismatch: (${a.data.length}) * (${b.rows}x${b.cols}).`, loc, "MathError");
             }
             const data = new Array(b.cols);
             for (let c = 0; c < b.cols; c++) {
@@ -984,7 +1003,7 @@ function approxScalarEqual(a, b, eps = APPROX_EPSILON) {
 }
 export function execApproxEqual(a, b, tol, loc) {
     if (Number.isNaN(tol) || tol < 0) {
-        throw new RuntimeError(`Tolerance for '~=' must be non-negative, got ${tol}.`, loc);
+        throw new RuntimeError(`Tolerance for '~=' must be non-negative, got ${tol}.`, loc, "MathError");
     }
     if (isNumVal(a) && isNumVal(b))
         return approxScalarEqual(a, b, tol);
@@ -997,7 +1016,7 @@ export function execApproxEqual(a, b, tol, loc) {
             a.cols === b.cols &&
             a.data.every((x, i) => approxScalarEqual(x, b.data[i], tol)));
     }
-    throw new RuntimeError(`Cannot apply '~=' to '${a.kind}' and '${b.kind}'.`, loc);
+    throw new RuntimeError(`Cannot apply '~=' to '${a.kind}' and '${b.kind}'.`, loc, "MathError");
 }
 export function execCompare(op, a, b, loc) {
     if (op === OpCode.APPROX_EQ) {

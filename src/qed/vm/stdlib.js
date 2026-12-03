@@ -1,5 +1,5 @@
+import { Chunk, NO_LOC, OpCode } from "./bytecode.js";
 import { RuntimeError, asBigInt, asIndex, asNumber, dotProduct, execBinaryScalar, heapPop, heapPush, heapToSortedList, isNumVal, matDeterminant, matInverse, matTrace, matTranspose, toIterableItems, valueKey, valueToString, valuesEqual, zeroOfKind, cloneValue, } from "./ops.js";
-import { OpCode } from "./bytecode.js";
 import { V } from "./value.js";
 const native = (name, fn) => ({
     kind: "NativeFunc",
@@ -69,6 +69,51 @@ export function registerCollectionConstructors(globals) {
         return { kind: "Heap", elements };
     }));
 }
+function makeErrorInitProto(withMessage) {
+    const chunk = new Chunk();
+    const msgKeyIdx = chunk.addConstant(V.str("message"));
+    chunk.emitOpU16(OpCode.GET_LOCAL, 0, NO_LOC);
+    if (withMessage) {
+        chunk.emitOpU16(OpCode.GET_LOCAL, 1, NO_LOC);
+    }
+    else {
+        chunk.emitConstant(V.str(""), NO_LOC);
+    }
+    chunk.emitOpU16(OpCode.SET_PROP, msgKeyIdx, NO_LOC);
+    chunk.emitOp(OpCode.POP, NO_LOC);
+    chunk.emitOp(OpCode.VOID, NO_LOC);
+    chunk.emitOp(OpCode.RETURN, NO_LOC);
+    return {
+        name: "Error.init",
+        arity: withMessage ? 1 : 0,
+        hasParens: true,
+        localCount: withMessage ? 2 : 1,
+        chunk,
+        upvalues: [],
+    };
+}
+export function registerBuiltinErrors(globals) {
+    const fieldInit = makeErrorInitProto(false);
+    const init0 = { kind: "Function", proto: makeErrorInitProto(false), upvalues: [] };
+    const init1 = { kind: "Function", proto: makeErrorInitProto(true), upvalues: [] };
+    const errorClass = {
+        name: "Error",
+        fieldInit,
+        methods: new Map([
+            ["init$()", init0],
+            ["init$(String)", init1],
+        ]),
+    };
+    globals.set("Error", { kind: "Class", klass: errorClass });
+    for (const name of ["MathError", "BoundsError", "ValueError"]) {
+        const sub = {
+            name,
+            parent: errorClass,
+            methods: new Map(),
+        };
+        globals.set(name, { kind: "Class", klass: sub });
+    }
+}
 export function loadBuiltinModule(name, globals, stdout, loc) {
     switch (name) {
         case "io":
@@ -114,7 +159,7 @@ export function loadBuiltinModule(name, globals, stdout, loc) {
             globals.set("identity", native("identity", (args) => {
                 const n = intArg(args[0], loc);
                 if (n <= 0)
-                    throw new RuntimeError(`Matrix size must be positive, got ${n}.`, loc);
+                    throw new RuntimeError(`Matrix size must be positive, got ${n}.`, loc, "MathError");
                 const data = new Array(n * n);
                 for (let r = 0; r < n; r++) {
                     for (let c = 0; c < n; c++)
@@ -126,20 +171,20 @@ export function loadBuiltinModule(name, globals, stdout, loc) {
                 const rows = intArg(args[0], loc);
                 const cols = intArg(args[1], loc);
                 if (rows <= 0 || cols <= 0)
-                    throw new RuntimeError("Matrix dimensions must be positive.", loc);
+                    throw new RuntimeError("Matrix dimensions must be positive.", loc, "MathError");
                 return { kind: "Matrix", rows, cols, data: Array.from({ length: rows * cols }, () => V.double(0)) };
             }));
             globals.set("ones", native("ones", (args) => {
                 const rows = intArg(args[0], loc);
                 const cols = intArg(args[1], loc);
                 if (rows <= 0 || cols <= 0)
-                    throw new RuntimeError("Matrix dimensions must be positive.", loc);
+                    throw new RuntimeError("Matrix dimensions must be positive.", loc, "MathError");
                 return { kind: "Matrix", rows, cols, data: Array.from({ length: rows * cols }, () => V.double(1)) };
             }));
             globals.set("zeroVec", native("zeroVec", (args) => {
                 const n = intArg(args[0], loc);
                 if (n < 0)
-                    throw new RuntimeError(`Vector size cannot be negative, got ${n}.`, loc);
+                    throw new RuntimeError(`Vector size cannot be negative, got ${n}.`, loc, "MathError");
                 return { kind: "Vector", data: Array.from({ length: n }, () => V.double(0)) };
             }));
             return;
@@ -157,7 +202,7 @@ export function getBuiltinProp(obj, prop, loc) {
         case "unwrap":
             return native("unwrap", () => {
                 if (obj.kind === "None") {
-                    throw new RuntimeError("Called 'unwrap()' on 'None'.", loc);
+                    throw new RuntimeError("Called 'unwrap()' on 'None'.", loc, "ValueError");
                 }
                 return cloneValue(obj);
             });
@@ -189,7 +234,7 @@ export function getBuiltinProp(obj, prop, loc) {
             switch (prop) {
                 case "sqrt":
                     if (n < 0)
-                        throw new RuntimeError("Cannot take real square root of negative number.", loc);
+                        throw new RuntimeError("Cannot take real square root of negative number.", loc, "MathError");
                     return V.double(Math.sqrt(n));
                 case "abs":
                     if (obj.kind === "BigInt")
@@ -255,7 +300,7 @@ export function getBuiltinProp(obj, prop, loc) {
                 const normVal = getBuiltinProp(obj, "norm", loc);
                 const norm = normVal.value;
                 if (norm === 0)
-                    throw new RuntimeError("Cannot normalize a zero vector.", loc);
+                    throw new RuntimeError("Cannot normalize a zero vector.", loc, "MathError");
                 return {
                     kind: "Vector",
                     data: obj.data.map((el) => el.kind === "Complex"
