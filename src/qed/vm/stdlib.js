@@ -135,10 +135,10 @@ export function loadBuiltinModule(name, globals, stdout, loc) {
         case "math": {
             const pi = V.double(Math.PI);
             const tau = V.double(Math.PI * 2);
-            globals.set("?", pi);
+            globals.set("π", pi);
             globals.set("pi", pi);
             globals.set("e", V.double(Math.E));
-            globals.set("?", tau);
+            globals.set("τ", tau);
             globals.set("tau", tau);
             const u1 = (fnName, f) => native(fnName, (args, callLoc) => V.double(f(numArg(args[0], callLoc))));
             globals.set("sin", u1("sin", Math.sin));
