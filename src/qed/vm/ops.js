@@ -999,7 +999,12 @@ function approxScalarEqual(a, b, eps = APPROX_EPSILON) {
     }
     const ca = asComplex(a);
     const cb = asComplex(b);
-    return Math.hypot(ca.re - cb.re, ca.im - cb.im) <= eps;
+    const dist = Math.hypot(ca.re - cb.re, ca.im - cb.im);
+    if (eps === 0)
+        return dist === 0;
+    const scale = Math.max(Math.hypot(ca.re, ca.im), Math.hypot(cb.re, cb.im), 1);
+    const ulpSlack = 2 * Number.EPSILON * scale;
+    return dist <= eps + (eps >= ulpSlack ? ulpSlack : 0);
 }
 export function execApproxEqual(a, b, tol, loc) {
     if (Number.isNaN(tol) || tol < 0) {

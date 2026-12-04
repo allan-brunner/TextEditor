@@ -1288,10 +1288,10 @@ export class TypeChecker {
         }
         return undefined;
     }
-    promoteNumericCells(cells, kind, token) {
+    promoteNumericCells(cells, kind, token, expectedElem) {
         let acc;
         for (const cell of cells) {
-            const cellType = this.checkExpr(cell);
+            const cellType = this.checkExpr(cell, expectedElem);
             if (!isNumeric(cellType)) {
                 throw new TypeCheckError(`${kind} elements must be numeric, got '${typeToString(cellType)}'.`, token);
             }
@@ -1302,7 +1302,13 @@ export class TypeChecker {
     inferExpr(expr, expected) {
         switch (expr.kind) {
             case "IntLit": return Types.Int;
-            case "FloatLit": return Types.Float;
+            case "FloatLit": {
+                const target = unwrapOptional(expected);
+                if (target?.kind === "Primitive" && target.name === "Float") {
+                    return Types.Float;
+                }
+                return Types.Double;
+            }
             case "ComplexLit": return Types.Complex;
             case "StringLit": return Types.String;
             case "BooleanLit": return Types.Boolean;
@@ -1310,16 +1316,19 @@ export class TypeChecker {
             case "Grouping": return this.checkExpr(expr.expr, expected);
             case "VectorLit": {
                 const target = unwrapOptional(expected);
+                const expectedElem = target?.kind === "Vector" ? target.element : undefined;
                 if (expr.elements.length === 0) {
                     if (target?.kind === "Vector")
                         return target;
                     return { kind: "Vector", element: Types.Double };
                 }
-                const element = this.promoteNumericCells(expr.elements, "Vector", expr.token);
+                const element = this.promoteNumericCells(expr.elements, "Vector", expr.token, expectedElem);
                 return { kind: "Vector", element };
             }
             case "MatrixLit": {
-                const element = this.promoteNumericCells(expr.cells, "Matrix", expr.token);
+                const target = unwrapOptional(expected);
+                const expectedElem = target?.kind === "Matrix" ? target.element : undefined;
+                const element = this.promoteNumericCells(expr.cells, "Matrix", expr.token, expectedElem);
                 return { kind: "Matrix", element };
             }
             case "ListLit": {
@@ -1334,9 +1343,11 @@ export class TypeChecker {
                 return { kind: "List", element };
             }
             case "ListDynamicLit": {
-                const startType = this.checkExpr(expr.start);
-                const endType = this.checkExpr(expr.end);
-                const stepType = expr.step ? this.checkExpr(expr.step) : undefined;
+                const target = unwrapOptional(expected);
+                const expectedElem = target?.kind === "List" ? target.element : undefined;
+                const startType = this.checkExpr(expr.start, expectedElem);
+                const endType = this.checkExpr(expr.end, expectedElem);
+                const stepType = expr.step ? this.checkExpr(expr.step, expectedElem) : undefined;
                 if (!isOrderedNumeric(startType) ||
                     !isOrderedNumeric(endType) ||
                     (stepType && !isOrderedNumeric(stepType))) {
@@ -1724,7 +1735,10 @@ export class TypeChecker {
                 return this.checkBinary(expr.operator, left, right);
             }
             case "Unary": {
-                const operand = this.checkExpr(expr.operand);
+                const passExpected = expr.operator.type === TokenType.PLUS || expr.operator.type === TokenType.MINUS
+                    ? expected
+                    : undefined;
+                const operand = this.checkExpr(expr.operand, passExpected);
                 switch (expr.operator.type) {
                     case TokenType.PLUS:
                     case TokenType.MINUS:

@@ -1,6 +1,7 @@
 import { Chunk, NO_LOC, OpCode } from "./bytecode.js";
 import { RuntimeError, asBigInt, asIndex, asNumber, dotProduct, execBinaryScalar, heapPop, heapPush, heapToSortedList, isNumVal, matDeterminant, matInverse, matTrace, matTranspose, toIterableItems, valueKey, valueToString, valuesEqual, zeroOfKind, cloneValue, commonNumericKind, compareOrdered, } from "./ops.js";
 import { V } from "./value.js";
+import { loadAnalysisModule } from "./analysis.js";
 const native = (name, fn) => ({
     kind: "NativeFunc",
     name,
@@ -125,7 +126,7 @@ export function registerBuiltinErrors(globals) {
         globals.set(name, { kind: "Class", klass: sub });
     }
 }
-export function loadBuiltinModule(name, globals, stdout, loc) {
+export function loadBuiltinModule(name, globals, stdout, loc, invoke) {
     switch (name) {
         case "io":
             globals.set("print", native("print", (args) => { stdout(valueToString(args[0] ?? V.str(""))); return V.void; }));
@@ -198,6 +199,9 @@ export function loadBuiltinModule(name, globals, stdout, loc) {
                     throw new RuntimeError(`Vector size cannot be negative, got ${n}.`, callLoc, "MathError");
                 return { kind: "Vector", data: Array.from({ length: n }, () => V.double(0)) };
             }));
+            return;
+        case "analysis":
+            loadAnalysisModule(globals, invoke);
             return;
         default:
             throw new RuntimeError(`Unknown built-in module '${name}'.`, loc);
