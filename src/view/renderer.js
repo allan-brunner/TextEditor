@@ -5,10 +5,15 @@ export class Renderer {
 
     this.dpr = 1;
     this.topBarHeight = 36;
+
     this.consoleHeight = 190;
     this.consoleHeaderHeight = 30;
     this.consoleFontSize = 14;
     this.consoleLineHeight = 20;
+
+    this.plotRect = null;
+    this.lastPlotBounds = null;
+
     this.fontSize = 16;
     this.lineHeight = 20;
     this.paddingHeight = 16;
@@ -312,7 +317,9 @@ export class Renderer {
     }
 
     // Dead-key composition
-    const compText = !uiState.renamingTabId ? (uiState.compositionText ?? "") : "";
+    const compText = !uiState.renamingTabId
+      ? (uiState.compositionText ?? "")
+      : "";
     let compWidth = 0;
 
     if (compText) {
@@ -342,7 +349,10 @@ export class Renderer {
     // Caret
     if (caretVisible) {
       const cx =
-        this.paddingWidth + doc.cursor.col * this.charWidth + compWidth - doc.scrollX;
+        this.paddingWidth +
+        doc.cursor.col * this.charWidth +
+        compWidth -
+        doc.scrollX;
       const cy =
         editorTop +
         this.paddingHeight +
@@ -758,14 +768,50 @@ export class Renderer {
     ctx.fillStyle = theme.get("border") ?? "rgba(255, 255, 255, 0.12)";
     ctx.fillRect(0, top + headerH - 1, w, 1);
 
+    const activeTab = uiState.bottomTab ?? "console";
+    const plotCount = (uiState.plotSeries ?? []).length;
+
+    // CONSOLE / OUTPUT
+    const tab1W = 128;
     ctx.font = `12px ${this.fontFamily}`;
     ctx.textBaseline = "middle";
-    ctx.fillStyle = theme.get("foreground") ?? "#ffffff";
+    ctx.fillStyle =
+      activeTab === "console"
+        ? (theme.get("foreground") ?? "#ffffff")
+        : (theme.get("gutter") ?? "rgba(255, 255, 255, 0.55)");
     ctx.fillText("CONSOLE / OUTPUT", 12, top + headerH / 2 + 1);
+    if (activeTab === "console") {
+      ctx.fillStyle = theme.get("accent") ?? "#3b82f6";
+      ctx.fillRect(12, top + headerH - 2, 115, 2);
+    }
+    this.uiHitboxes.push({
+      type: "bottom_tab_console",
+      x: 6,
+      y: top,
+      w: tab1W,
+      h: headerH,
+    });
 
-    // Accent underline under title
-    ctx.fillStyle = theme.get("accent") ?? "#3b82f6";
-    ctx.fillRect(12, top + headerH - 2, 115, 2);
+    // PLOT
+    const tab2X = 148;
+    const tab2Label = plotCount > 0 ? `PLOT (${plotCount})` : "PLOT";
+    const tab2W = 78;
+    ctx.fillStyle =
+      activeTab === "plot"
+        ? (theme.get("foreground") ?? "#ffffff")
+        : (theme.get("gutter") ?? "rgba(255, 255, 255, 0.55)");
+    ctx.fillText(tab2Label, tab2X, top + headerH / 2 + 1);
+    if (activeTab === "plot") {
+      ctx.fillStyle = theme.get("accent") ?? "#3b82f6";
+      ctx.fillRect(tab2X, top + headerH - 2, tab2W - 10, 2);
+    }
+    this.uiHitboxes.push({
+      type: "bottom_tab_plot",
+      x: tab2X - 6,
+      y: top,
+      w: tab2W,
+      h: headerH,
+    });
 
     // 'Clear' Button
     const clearW = 52;
@@ -793,6 +839,46 @@ export class Renderer {
       w: clearW,
       h: clearH,
     });
+
+    if (activeTab === "plot" && plotCount > 0) {
+      // 'Export PNG' button (to the left of Clear)
+      const expW = 84;
+      const expH = 20;
+      const expX = clearX - expW - 8;
+      const expY = top + (headerH - expH) / 2;
+      const expHovered =
+        mousePos &&
+        mousePos.x >= expX && mousePos.x <= expX + expW &&
+        mousePos.y >= expY && mousePos.y <= expY + expH;
+
+      if (expHovered) {
+        ctx.fillStyle = theme.get("tabHoverBg") ?? "#161f33";
+        ctx.fillRect(expX, expY, expW, expH);
+      }
+      ctx.fillStyle = theme.get("foreground") ?? "#e6edf3";
+      ctx.fillText("Export PNG", expX + 7, top + headerH / 2 + 1);
+      this.uiHitboxes.push({ type: "export_plot", x: expX, y: expY, w: expW, h: expH });
+
+      // 'Reset' button (only when panned or zoomed)
+      if (uiState.plotView) {
+        const rstW = 50;
+        const rstH = 20;
+        const rstX = expX - rstW - 8;
+        const rstY = top + (headerH - rstH) / 2;
+        const rstHovered =
+          mousePos &&
+          mousePos.x >= rstX && mousePos.x <= rstX + rstW &&
+          mousePos.y >= rstY && mousePos.y <= rstY + rstH;
+
+        if (rstHovered) {
+          ctx.fillStyle = theme.get("tabHoverBg") ?? "#161f33";
+          ctx.fillRect(rstX, rstY, rstW, rstH);
+        }
+        ctx.fillStyle = theme.get("accent") ?? "#3b82f6";
+        ctx.fillText("Reset", rstX + 7, top + headerH / 2 + 1);
+        this.uiHitboxes.push({ type: "reset_plot", x: rstX, y: rstY, w: rstW, h: rstH });
+      }
+    }
 
     // '×' Close Console Button
     const closeSize = 20;
@@ -828,6 +914,17 @@ export class Renderer {
     ctx.beginPath();
     ctx.rect(0, bodyTop, w, bodyH);
     ctx.clip();
+
+    if (activeTab === "plot") {
+      this._drawPlotArea(
+        0, bodyTop, w, bodyH, theme, mousePos,
+        uiState.plotSeries ?? [],
+        uiState.plotView ?? null,
+        this.ctx
+      );
+      ctx.restore();
+      return;
+    }
 
     ctx.font = `${this.consoleFontSize}px ${this.fontFamily}`;
     ctx.textBaseline = "top";
@@ -942,7 +1039,8 @@ export class Renderer {
       ctx.lineTo(x + 3, y + 5);
       ctx.stroke();
     } else if (
-      !overCompletion && !overTutorial &&
+      !overCompletion &&
+      !overTutorial &&
       ((y > this.topBarHeight &&
         y < editorBottom - 4 &&
         x >= this.paddingWidth) ||
@@ -1129,7 +1227,10 @@ export class Renderer {
       (info.line - 1) * this.lineHeight -
       doc.scrollY;
 
-    if (anchorY < this.topBarHeight - this.lineHeight || anchorY > editorBottom) {
+    if (
+      anchorY < this.topBarHeight - this.lineHeight ||
+      anchorY > editorBottom
+    ) {
       return;
     }
 
@@ -1149,7 +1250,7 @@ export class Renderer {
       : [];
     const docMaxW = docLines.reduce(
       (max, l) => Math.max(max, ctx.measureText(l).width),
-      0
+      0,
     );
 
     const contentW = Math.max(badgeW + 8 + sigTextW, docMaxW);
@@ -1164,7 +1265,10 @@ export class Renderer {
     if (boxY < this.topBarHeight + 4) {
       boxY = anchorY + this.lineHeight + 6;
     }
-    boxY = Math.max(this.topBarHeight + 4, Math.min(editorBottom - boxH - 4, boxY));
+    boxY = Math.max(
+      this.topBarHeight + 4,
+      Math.min(editorBottom - boxH - 4, boxY),
+    );
 
     // Shadow, background, border
     ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
@@ -1192,7 +1296,7 @@ export class Renderer {
       info.signature,
       boxX + padX + badgeW + 8,
       boxY + padY + 9,
-      boxW - padX * 2 - badgeW - 8
+      boxW - padX * 2 - badgeW - 8,
     );
 
     // Doc comment
@@ -1228,7 +1332,10 @@ export class Renderer {
     const boxW = Math.min(340, w - 24);
     const boxH = visibleCount * rowH + padY * 2;
 
-    const anchorCol = Math.max(0, (menu.replaceStartCol ?? doc.cursor.col + 1) - 1);
+    const anchorCol = Math.max(
+      0,
+      (menu.replaceStartCol ?? doc.cursor.col + 1) - 1,
+    );
     const caretX = this.paddingWidth + anchorCol * this.charWidth - doc.scrollX;
     const caretY =
       this.topBarHeight +
@@ -1319,12 +1426,15 @@ export class Renderer {
         ctx.fillStyle = theme.get("gutter") ?? "rgba(255, 255, 255, 0.5)";
         const maxDetailW = innerRight - (labelX + labelW + 12);
         if (maxDetailW > 28) {
-          const detailW = Math.min(maxDetailW, ctx.measureText(item.detail).width);
+          const detailW = Math.min(
+            maxDetailW,
+            ctx.measureText(item.detail).width,
+          );
           ctx.fillText(
             item.detail,
             innerRight - detailW,
             ry + rowH / 2 + 0.5,
-            maxDetailW
+            maxDetailW,
           );
         }
       }
@@ -1345,7 +1455,9 @@ export class Renderer {
       const thumbH = Math.max(18, (visibleCount / menu.items.length) * trackH);
       const maxOffset = menu.items.length - visibleCount;
       const thumbY =
-        boxY + 4 + (menu.scrollOffset / Math.max(1, maxOffset)) * (trackH - thumbH);
+        boxY +
+        4 +
+        (menu.scrollOffset / Math.max(1, maxOffset)) * (trackH - thumbH);
       ctx.fillStyle = theme.get("border") ?? "rgba(255, 255, 255, 0.25)";
       ctx.fillRect(boxX + boxW - 6, thumbY, 3, thumbH);
     }
@@ -1366,7 +1478,7 @@ export class Renderer {
         const docH = Math.max(46, 36 + lines.length * 17);
         const docY = Math.max(
           this.topBarHeight + 4,
-          Math.min(editorBottom - docH - 4, boxY)
+          Math.min(editorBottom - docH - 4, boxY),
         );
 
         ctx.fillStyle = theme.get("topbarBg") ?? "#060911";
@@ -1399,6 +1511,228 @@ export class Renderer {
     ctx.restore();
   }
 
+  _niceStep(range, targetTicks = 6) {
+    if (range <= 0 || !Number.isFinite(range)) return 1;
+    const rough = range / Math.max(1, targetTicks);
+    const pow10 = Math.pow(10, Math.floor(Math.log10(rough)));
+    const norm = rough / pow10;
+    if (norm <= 1.5) return 1 * pow10;
+    if (norm <= 3.5) return 2 * pow10;
+    if (norm <= 7.5) return 5 * pow10;
+    return 10 * pow10;
+  }
+
+  _formatTick(val) {
+    if (Math.abs(val) < 1e-12) return "0";
+    const abs = Math.abs(val);
+    if (abs >= 1e5 || abs < 1e-3) return val.toExponential(1);
+    return Number(val.toPrecision(6)).toString();
+  }
+
+  _drawPlotArea(x, y, w, h, theme, mousePos, seriesList, plotView = null, targetCtx = this.ctx) {
+    const ctx = targetCtx;
+    const isLive = targetCtx === this.ctx;
+    const palette = ["#82aaff", "#c3e88d", "#f07178", "#ffcb6b", "#c792ea", "#89ddff"];
+
+    if (seriesList.length === 0) {
+      if (isLive) {
+        this.plotRect = null;
+        this.lastPlotBounds = null;
+      }
+      ctx.font = `13px ${this.fontFamily}`;
+      ctx.fillStyle = theme.get("gutter") ?? "rgba(255, 255, 255, 0.5)";
+      ctx.textBaseline = "middle";
+      ctx.fillText("No plots yet. Use `import \"plot\"; plotFunc(x => sin(x));`", x + 16, y + h / 2);
+      return;
+    }
+
+    let minX, maxX, minY, maxY;
+    if (plotView) {
+      ({ minX, maxX, minY, maxY } = plotView);
+    } else {
+      minX = Infinity; maxX = -Infinity; minY = Infinity; maxY = -Infinity;
+      for (const s of seriesList) {
+        for (const pt of s.points) {
+          if (!pt) continue;
+          if (pt[0] < minX) minX = pt[0];
+          if (pt[0] > maxX) maxX = pt[0];
+          if (pt[1] < minY) minY = pt[1];
+          if (pt[1] > maxY) maxY = pt[1];
+        }
+      }
+      if (!Number.isFinite(minX)) return;
+      if (minX === maxX) { minX -= 1; maxX += 1; }
+      if (minY === maxY) { minY -= 1; maxY += 1; }
+      const padY = (maxY - minY) * 0.1;
+      minY -= padY;
+      maxY += padY;
+    }
+
+    const padL = 56, padR = 16, padT = 12, padB = 26;
+    const pw = Math.max(20, w - padL - padR);
+    const ph = Math.max(20, h - padT - padB);
+    const px0 = x + padL;
+    const py0 = y + padT;
+
+    if (isLive) {
+      this.plotRect = { x: px0, y: py0, w: pw, h: ph };
+      this.lastPlotBounds = { minX, maxX, minY, maxY };
+    }
+
+    const toPxX = (vx) => px0 + ((vx - minX) / (maxX - minX)) * pw;
+    const toPxY = (vy) => py0 + (1 - (vy - minY) / (maxY - minY)) * ph;
+
+    // Nice gridlines & tick labels
+    ctx.font = `10px ${this.fontFamily}`;
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+    ctx.fillStyle = theme.get("gutter") ?? "rgba(255, 255, 255, 0.55)";
+    ctx.lineWidth = 1;
+
+    const stepX = this._niceStep(maxX - minX, Math.max(3, Math.floor(pw / 95)));
+    const firstX = Math.ceil(minX / stepX) * stepX;
+    ctx.textBaseline = "top";
+    for (let vx = firstX; vx <= maxX + stepX * 1e-6; vx += stepX) {
+      const gx = toPxX(vx);
+      if (gx < px0 - 1 || gx > px0 + pw + 1) continue;
+      ctx.beginPath();
+      ctx.moveTo(gx, py0);
+      ctx.lineTo(gx, py0 + ph);
+      ctx.stroke();
+
+      const label = this._formatTick(vx);
+      const lw = ctx.measureText(label).width;
+      ctx.fillText(label, gx - lw / 2, py0 + ph + 6);
+    }
+
+    const stepY = this._niceStep(maxY - minY, Math.max(2, Math.floor(ph / 42)));
+    const firstY = Math.ceil(minY / stepY) * stepY;
+    ctx.textBaseline = "middle";
+    for (let vy = firstY; vy <= maxY + stepY * 1e-6; vy += stepY) {
+      const gy = toPxY(vy);
+      if (gy < py0 - 1 || gy > py0 + ph + 1) continue;
+      ctx.beginPath();
+      ctx.moveTo(px0, gy);
+      ctx.lineTo(px0 + pw, gy);
+      ctx.stroke();
+
+      const label = this._formatTick(vy);
+      const lw = ctx.measureText(label).width;
+      ctx.fillText(label, px0 - lw - 8, gy);
+    }
+
+    // Origin axes (x = 0, y = 0)
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.3)";
+    ctx.lineWidth = 1.25;
+    if (minX <= 0 && maxX >= 0) {
+      const ox = toPxX(0);
+      ctx.beginPath();
+      ctx.moveTo(ox, py0);
+      ctx.lineTo(ox, py0 + ph);
+      ctx.stroke();
+    }
+    if (minY <= 0 && maxY >= 0) {
+      const oy = toPxY(0);
+      ctx.beginPath();
+      ctx.moveTo(px0, oy);
+      ctx.lineTo(px0 + pw, oy);
+      ctx.stroke();
+    }
+
+    // Clip plot region & draw each series with asymptote/discontinuity breaking
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(px0, py0, pw, ph);
+    ctx.clip();
+
+    const jumpThreshold = (maxY - minY) * 1.5;
+
+    seriesList.forEach((s, idx) => {
+      const color = palette[idx % palette.length];
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+
+      if (s.kind === "scatter") {
+        for (const pt of s.points) {
+          if (!pt) continue;
+          ctx.beginPath();
+          ctx.arc(toPxX(pt[0]), toPxY(pt[1]), 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else {
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        let prevPt = null;
+        for (const pt of s.points) {
+          if (!pt) { prevPt = null; continue; }
+
+          // Break stroke on vertical asymptotes / huge jumps (e.g. tan(x), 1/x)
+          if (prevPt && s.kind === "curve" && Math.abs(pt[1] - prevPt[1]) > jumpThreshold) {
+            prevPt = null;
+          }
+
+          const cx = toPxX(pt[0]);
+          const cy = toPxY(pt[1]);
+          if (!prevPt) {
+            ctx.moveTo(cx, cy);
+          } else {
+            ctx.lineTo(cx, cy);
+          }
+          prevPt = pt;
+        }
+        ctx.stroke();
+      }
+    });
+
+    ctx.restore();
+
+    // Live hover crosshair & coordinate readout
+    if (
+      mousePos &&
+      mousePos.x >= px0 && mousePos.x <= px0 + pw &&
+      mousePos.y >= py0 && mousePos.y <= py0 + ph
+    ) {
+      const hx = minX + ((mousePos.x - px0) / pw) * (maxX - minX);
+      const hy = maxY - ((mousePos.y - py0) / ph) * (maxY - minY);
+
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(mousePos.x, py0);
+      ctx.lineTo(mousePos.x, py0 + ph);
+      ctx.moveTo(px0, mousePos.y);
+      ctx.lineTo(px0 + pw, mousePos.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const readout = `(${hx.toFixed(3)}, ${hy.toFixed(3)})`;
+      ctx.font = `11px ${this.fontFamily}`;
+      ctx.textBaseline = "top";
+      ctx.fillStyle = theme.get("foreground") ?? "#e6edf3";
+      ctx.fillText(readout, px0 + pw - ctx.measureText(readout).width - 6, py0 + 4);
+    }
+  }
+
+  exportPlotPNG(theme, seriesList, plotView = null, width = 1200, height = 700) {
+    if (!seriesList || seriesList.length === 0) return;
+    const scale = 2;
+    const offscreen = document.createElement("canvas");
+    offscreen.width = width * scale;
+    offscreen.height = height * scale;
+
+    const ctx = offscreen.getContext("2d");
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+
+    ctx.fillStyle = theme.get("topbarBg") ?? "#060911";
+    ctx.fillRect(0, 0, width, height);
+
+    this._drawPlotArea(0, 0, width, height, theme, null, seriesList, plotView, ctx);
+
+    const link = document.createElement("a");
+    link.download = `qed-plot-${Date.now()}.png`;
+    link.href = offscreen.toDataURL("image/png");
+    link.click();
+  }
+
   _drawTutorialMenu(w, h, documents, theme, mousePos, uiState) {
     const lessons = uiState.tutorials ?? [];
     if (lessons.length === 0) return;
@@ -1410,7 +1744,10 @@ export class Renderer {
     const boxW = Math.min(340, w - 16);
     const boxH = headerH + lessons.length * rowH + padY * 2;
 
-    const boxX = Math.max(8, Math.min(w - boxW - 8, this.tutorialBtnRight - boxW));
+    const boxX = Math.max(
+      8,
+      Math.min(w - boxW - 8, this.tutorialBtnRight - boxW),
+    );
     const boxY = this.topBarHeight + 4;
 
     this.tutorialBoxRect = { x: boxX, y: boxY, w: boxW, h: boxH };

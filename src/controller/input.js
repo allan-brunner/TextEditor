@@ -10,24 +10,66 @@ const MODIFIER_KEYS = new Set([
 
 const DEAD_KEY_COMBOS = {
   "¨": {
-    a: "ä", e: "ë", i: "ï", o: "ö", u: "ü", y: "ÿ",
-    A: "Ä", E: "Ë", I: "Ï", O: "Ö", U: "Ü", Y: "Ÿ",
+    a: "ä",
+    e: "ë",
+    i: "ï",
+    o: "ö",
+    u: "ü",
+    y: "ÿ",
+    A: "Ä",
+    E: "Ë",
+    I: "Ï",
+    O: "Ö",
+    U: "Ü",
+    Y: "Ÿ",
   },
   "^": {
-    a: "â", e: "ê", i: "î", o: "ô", u: "û",
-    A: "Â", E: "Ê", I: "Î", O: "Ô", U: "Û",
+    a: "â",
+    e: "ê",
+    i: "î",
+    o: "ô",
+    u: "û",
+    A: "Â",
+    E: "Ê",
+    I: "Î",
+    O: "Ô",
+    U: "Û",
   },
   "`": {
-    a: "à", e: "è", i: "ì", o: "ò", u: "ù",
-    A: "À", E: "È", I: "Ì", O: "Ò", U: "Ù",
+    a: "à",
+    e: "è",
+    i: "ì",
+    o: "ò",
+    u: "ù",
+    A: "À",
+    E: "È",
+    I: "Ì",
+    O: "Ò",
+    U: "Ù",
   },
   "´": {
-    a: "á", e: "é", i: "í", o: "ó", u: "ú", y: "ý", c: "ć",
-    A: "Á", E: "É", I: "Í", O: "Ó", U: "Ú", Y: "Ý", C: "Ć",
+    a: "á",
+    e: "é",
+    i: "í",
+    o: "ó",
+    u: "ú",
+    y: "ý",
+    c: "ć",
+    A: "Á",
+    E: "É",
+    I: "Í",
+    O: "Ó",
+    U: "Ú",
+    Y: "Ý",
+    C: "Ć",
   },
   "~": {
-    a: "ã", n: "ñ", o: "õ",
-    A: "Ã", N: "Ñ", O: "Õ",
+    a: "ã",
+    n: "ñ",
+    o: "õ",
+    A: "Ã",
+    N: "Ñ",
+    O: "Õ",
   },
 };
 
@@ -35,17 +77,27 @@ function resolveDeadAccent(e) {
   const altGr = e.getModifierState("AltGraph") || (e.ctrlKey && e.altKey);
   switch (e.code) {
     // Swiss QWERTZ (ch / ch-fr / ch-de)
-    case "Equal": return altGr ? "~" : e.shiftKey ? "`" : "^";
-    case "BracketRight": return "¨";
-    case "Minus": return altGr ? "´" : null;
+    case "Equal":
+      return altGr ? "~" : e.shiftKey ? "`" : "^";
+    case "BracketRight":
+      return "¨";
+    case "Minus":
+      return altGr ? "´" : null;
     // French AZERTY / US-International fallbacks
-    case "BracketLeft": return e.shiftKey ? "¨" : "^";
-    case "Backquote": return e.shiftKey ? "~" : "`";
-    case "Quote": return e.shiftKey ? "¨" : "´";
-    case "Digit2": return altGr ? "~" : null;
-    case "Digit6": return e.shiftKey ? "^" : null;
-    case "Digit7": return altGr ? "`" : null;
-    default: return null;
+    case "BracketLeft":
+      return e.shiftKey ? "¨" : "^";
+    case "Backquote":
+      return e.shiftKey ? "~" : "`";
+    case "Quote":
+      return e.shiftKey ? "¨" : "´";
+    case "Digit2":
+      return altGr ? "~" : null;
+    case "Digit6":
+      return e.shiftKey ? "^" : null;
+    case "Digit7":
+      return altGr ? "`" : null;
+    default:
+      return null;
   }
 }
 
@@ -58,6 +110,8 @@ export class InputController {
     this.draggingText = false;
     this.draggingRename = false;
     this.resizingConsole = false;
+    this.panningPlot = false;
+    this.lastPanPos = null;
 
     this._bindEvents();
     this._initCanvasInput();
@@ -78,6 +132,11 @@ export class InputController {
       if (this.resizingConsole) {
         this.resizingConsole = false;
         this.editor.render();
+      }
+      if (this.panningPlot) {
+        this.panningPlot = false;
+        this.lastPanPos = null;
+        return;
       }
     });
     this.canvas.addEventListener("mouseleave", () => {
@@ -161,7 +220,7 @@ export class InputController {
       doc.scrollY;
 
     this.editContext.updateSelectionBounds(
-      new DOMRect(caretX, caretY, 1, r.lineHeight)
+      new DOMRect(caretX, caretY, 1, r.lineHeight),
     );
   }
 
@@ -183,6 +242,7 @@ export class InputController {
       this.draggingText = false;
       this.draggingRename = false;
       this.resizingConsole = false;
+      this.panningPlot = false;
 
       if (hit.type === "completion_item") {
         this.editor.acceptCompletion(hit.index);
@@ -205,6 +265,22 @@ export class InputController {
       }
       if (hit.type === "toggle_tutorial") {
         this.editor.toggleTutorialMenu();
+        return;
+      }
+      if (hit.type === "bottom_tab_console") {
+        this.editor.setBottomTab("console");
+        return;
+      }
+      if (hit.type === "bottom_tab_plot") {
+        this.editor.setBottomTab("plot");
+        return;
+      }
+      if (hit.type === "export_plot") {
+        this.editor.exportPlotPNG();
+        return;
+      }
+      if (hit.type === "reset_plot") {
+        this.editor.resetPlotView();
         return;
       }
 
@@ -253,6 +329,17 @@ export class InputController {
           this.editor.clearConsole();
         } else if (hit.type === "console_error") {
           this.editor.jumpToLocation(hit.file, hit.line, hit.column);
+        } else if (hit.type === "console_body") {
+          const pr = this.editor.renderer.plotRect;
+          if (
+            this.editor.bottomTab === "plot" &&
+            pr &&
+            x >= pr.x && x <= pr.x + pr.w &&
+            y >= pr.y && y <= pr.y + pr.h
+          ) {
+            this.panningPlot = true;
+            this.lastPanPos = { x, y };
+          }
         }
       }
       this.syncCaretBounds();
@@ -293,7 +380,7 @@ export class InputController {
           if (this.editor.renamingTabId === hit.id && this.editor.renameDoc) {
             this.editor.renameDoc.selectWordAt(
               0,
-              this.editor.renameDoc.cursor.col
+              this.editor.renameDoc.cursor.col,
             );
             this.editor.render();
           } else {
@@ -337,6 +424,11 @@ export class InputController {
     const y = e.clientY - rect.top;
     this.editor.mousePos = { x, y };
 
+    if (this.panningPlot && this.lastPanPos) {
+      this.editor.panPlot(x - this.lastPanPos.x, y - this.lastPanPos.y);
+      this.lastPanPos = { x, y };
+      return;
+    }
     if (e.buttons === 1 && this.resizingConsole) {
       e.preventDefault();
       const renderer = this.editor.renderer;
@@ -348,16 +440,16 @@ export class InputController {
         renderer.consoleHeight - renderer.consoleHeaderHeight - 16;
       const maxScroll = Math.max(
         0,
-        this.editor.consoleLogs.length * lineH - visibleH
+        this.editor.consoleLogs.length * lineH - visibleH,
       );
       this.editor.consoleScrollY = Math.min(
         this.editor.consoleScrollY,
-        maxScroll
+        maxScroll,
       );
 
       renderer.ensureVisibleCursor(
         this.editor.activeDoc,
-        this.editor.consoleOpen
+        this.editor.consoleOpen,
       );
       this.editor.render();
       return;
@@ -421,6 +513,19 @@ export class InputController {
       return;
     }
 
+    const pr = this.editor.renderer.plotRect;
+    if (
+      this.editor.consoleOpen &&
+      this.editor.bottomTab === "plot" &&
+      pr &&
+      x >= pr.x && x <= pr.x + pr.w &&
+      y >= pr.y && y <= pr.y + pr.h
+    ) {
+      e.preventDefault();
+      this.editor.zoomPlot(e.deltaY, x, y);
+      return;
+    }
+
     if (this.editor.consoleOpen && y >= canvasH - renderer.consoleHeight) {
       if (ctrl) {
         renderer.zoomConsole(e.deltaY);
@@ -430,11 +535,11 @@ export class InputController {
           renderer.consoleHeight - renderer.consoleHeaderHeight - 16;
         const maxScroll = Math.max(
           0,
-          this.editor.consoleLogs.length * lineH - visibleH
+          this.editor.consoleLogs.length * lineH - visibleH,
         );
         this.editor.consoleScrollY = Math.max(
           0,
-          Math.min(maxScroll, this.editor.consoleScrollY + e.deltaY)
+          Math.min(maxScroll, this.editor.consoleScrollY + e.deltaY),
         );
       }
       this.editor.render();
@@ -445,7 +550,7 @@ export class InputController {
     if (!ctrl) {
       const maxScrollY = Math.max(
         0,
-        (doc.getNbLines() - 1) * renderer.lineHeight
+        (doc.getNbLines() - 1) * renderer.lineHeight,
       );
       doc.scrollY = Math.max(0, Math.min(maxScrollY, doc.scrollY + e.deltaY));
       if (e.deltaX) {
@@ -460,7 +565,6 @@ export class InputController {
   }
 
   onKeyDown(e) {
-
     if (this.isComposing || e.isComposing || e.key === "Process") {
       return;
     }
@@ -507,7 +611,8 @@ export class InputController {
         const isFunctionKey = /^F\d+$/.test(e.key);
         const isPrintable =
           !isFunctionKey &&
-          (e.key.length === 1 || (e.key.length === 2 && !/^[A-Za-z]{2}$/.test(e.key)));
+          (e.key.length === 1 ||
+            (e.key.length === 2 && !/^[A-Za-z]{2}$/.test(e.key)));
 
         if (isPrintable && !e.metaKey && (!e.ctrlKey || e.altKey)) {
           e.preventDefault();
@@ -650,7 +755,7 @@ export class InputController {
         e.preventDefault();
         editLine = Math.max(
           0,
-          Math.min(editLine, doc.getOrderedSelection().start.line) - 1
+          Math.min(editLine, doc.getOrderedSelection().start.line) - 1,
         );
         doc.backspace({ ctrl });
         textChanged = true;
@@ -702,7 +807,14 @@ export class InputController {
       if (e.key === "Backspace" || e.key === "Delete") {
         this.editor.refreshCompletionsIfOpen();
       } else if (
-        ["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(e.key)
+        [
+          "ArrowLeft",
+          "ArrowRight",
+          "Home",
+          "End",
+          "PageUp",
+          "PageDown",
+        ].includes(e.key)
       ) {
         this.editor.closeCompletions(false);
       }
@@ -737,7 +849,10 @@ export class InputController {
         }
         this.editor.resetCaretBlink();
         if (!isRenaming) {
-          this.editor.renderer.ensureVisibleCursor(doc, this.editor.consoleOpen);
+          this.editor.renderer.ensureVisibleCursor(
+            doc,
+            this.editor.consoleOpen,
+          );
         }
         this.syncCaretBounds();
         this.editor.render();
@@ -747,7 +862,10 @@ export class InputController {
         if (doc.redo() && !isRenaming) this.editor.onDocumentChanged(0);
         this.editor.resetCaretBlink();
         if (!isRenaming) {
-          this.editor.renderer.ensureVisibleCursor(doc, this.editor.consoleOpen);
+          this.editor.renderer.ensureVisibleCursor(
+            doc,
+            this.editor.consoleOpen,
+          );
         }
         this.syncCaretBounds();
         this.editor.render();

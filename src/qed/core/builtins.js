@@ -18,6 +18,7 @@ export const BUILTIN_MODULE_DOCS = new Map([
     ["math", "Mathematical constants (`π`, `e`, `τ`) and real/integer functions."],
     ["linalg", "Linear algebra constructors (`identity`, `zeros`, `ones`, `zeroVec`)."],
     ["analysis", "Numerical calculus & root finding (`deriv`, `nthDeriv`, `diff`, `integrate`, `findZero`, `newton`, `grad`, `jacobian`, `hessian`)."],
+    ["plot", "2D function curves, complex curves, and scatter plots rendered in the IDE (`plot`, `plotFunc`, `plotComplex`, `scatter`, `plotLine`, `clearPlot`)."],
 ]);
 export const BUILTIN_TYPE_DOCS = new Map([
     ["Int", "32-bit signed integer."],
@@ -109,6 +110,21 @@ export const BUILTIN_MODULES = new Map([
             println: constSym(fn([Types.Any], Types.Void), "Writes any value to stdout followed by a newline."),
             input: constSym(fn([], Types.String), "Reads a line of text from standard input."),
         }),
+    ],
+    [
+        "plot",
+        (() => {
+            const rToR = fn([Types.Double], Types.Double);
+            const rToC = fn([Types.Double], Types.Complex);
+            return defineModule({
+                plot: constSym(fn([rToR, Types.Double, Types.Double], Types.Void), "Plots a real function `f(x)` over `[xMin, xMax]`."),
+                plotFunc: constSym(fn([rToR], Types.Void), "Plots a real function `f(x)` over the default domain `[-10, 10]`."),
+                plotComplex: constSym(fn([rToC, Types.Double, Types.Double], Types.Void), "Plots a complex-valued curve `f(t)` in the complex plane `(Re, Im)` for `t` in `[tMin, tMax]`."),
+                scatter: constSym(fn([Types.Any, Types.Any], Types.Void), "Plots `(xs[i], ys[i])` points from any numeric `List` or `Vector`."),
+                plotLine: constSym(fn([Types.Any, Types.Any], Types.Void), "Plots a connected polyline through `(xs[i], ys[i])` from any numeric `List` or `Vector`."),
+                clearPlot: constSym(fn([], Types.Void), "Clears all currently plotted series."),
+            });
+        })(),
     ],
 ]);
 export function getBuiltinMembers(objType) {

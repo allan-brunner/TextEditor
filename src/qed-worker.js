@@ -49,6 +49,7 @@ self.onmessage = (e) => {
           flushStdout();
         }
       },
+      onPlot: (command) => self.postMessage({ type: "plot", command }),
     });
 
     vm.run(proto);

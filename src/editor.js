@@ -29,6 +29,9 @@ export class Editor {
 
     this.compositionText = "";
 
+    this.bottomTab = "console"; // "console" | "plot"
+    this.plotSeries = [];
+
     // Console state
     this.consoleOpen = false;
     this.consoleOpenLine = false;
@@ -39,6 +42,8 @@ export class Editor {
       },
     ];
     this.consoleScrollY = 0;
+
+    this.plotView = null;
 
     this.diagnostics = [];
     this.analysisTimer = null;
@@ -129,7 +134,9 @@ export class Editor {
 
       if (this.currentLang === "QED") {
         const lastChar = normalized[normalized.length - 1];
-        const linePrefix = doc.lineAt(doc.cursor.line).content.slice(0, doc.cursor.col);
+        const linePrefix = doc
+          .lineAt(doc.cursor.line)
+          .content.slice(0, doc.cursor.col);
 
         if (lastChar === ".") {
           this.triggerCompletions(true);
@@ -306,7 +313,7 @@ export class Editor {
 
     const doc = this.activeDoc;
     const lineIdx = Math.floor(
-      (y - r.topBarHeight + doc.scrollY - r.paddingHeight) / r.lineHeight
+      (y - r.topBarHeight + doc.scrollY - r.paddingHeight) / r.lineHeight,
     );
     const colIdx = Math.floor((x + doc.scrollX - r.paddingWidth) / r.charWidth);
 
@@ -348,7 +355,7 @@ export class Editor {
         targetDoc.getText(),
         line,
         col,
-        this._getIntelliSenseOptions()
+        this._getIntelliSenseOptions(),
       );
       if (info) {
         this.hoverInfo = info;
@@ -378,7 +385,7 @@ export class Editor {
       doc.getText(),
       line,
       col,
-      this._getIntelliSenseOptions()
+      this._getIntelliSenseOptions(),
     );
 
     const prefixLen = result.replaceEndCol - result.replaceStartCol;
@@ -439,10 +446,13 @@ export class Editor {
     if (!menu) return;
     const maxOffset = Math.max(
       0,
-      menu.items.length - this.renderer.completionMaxVisible
+      menu.items.length - this.renderer.completionMaxVisible,
     );
     const step = deltaY > 0 ? 1 : -1;
-    menu.scrollOffset = Math.max(0, Math.min(maxOffset, menu.scrollOffset + step));
+    menu.scrollOffset = Math.max(
+      0,
+      Math.min(maxOffset, menu.scrollOffset + step),
+    );
     this.render();
   }
 
@@ -668,6 +678,11 @@ export class Editor {
     }
   }
 
+  setBottomTab(tab) {
+    this.bottomTab = tab;
+    this.render();
+  }
+
   runActiveDocument() {
     if (this.isRunning) {
       this.stopExecution();
@@ -696,6 +711,9 @@ export class Editor {
 
     this.isRunning = true;
     this.render();
+
+    this.plotSeries = [];
+    this.bottomTab = "console";
 
     const worker = new Worker(new URL("./qed-worker.js", import.meta.url), {
       type: "module",
@@ -759,6 +777,18 @@ export class Editor {
           );
           finish();
           break;
+
+        case "plot":
+          if (msg.command.action === "clear") {
+            this.plotSeries = [];
+            this.plotView = null;
+          } else if (msg.command.action === "add") {
+            this.plotSeries.push(msg.command.series);
+            this.bottomTab = "plot";
+            this.consoleOpen = true;
+          }
+          this.render();
+          break;
       }
     };
 
@@ -776,6 +806,58 @@ export class Editor {
 
     worker.postMessage({ entryFile: file, files });
   }
+
+  resetPlotView() {
+  this.plotView = null;
+  this.render();
+}
+
+panPlot(dxPx, dyPx) {
+  const rect = this.renderer.plotRect;
+  const bounds = this.plotView ?? this.renderer.lastPlotBounds;
+  if (!rect || !bounds) return;
+
+  const dxWorld = -(dxPx / rect.w) * (bounds.maxX - bounds.minX);
+  const dyWorld = (dyPx / rect.h) * (bounds.maxY - bounds.minY);
+
+  this.plotView = {
+    minX: bounds.minX + dxWorld,
+    maxX: bounds.maxX + dxWorld,
+    minY: bounds.minY + dyWorld,
+    maxY: bounds.maxY + dyWorld,
+  };
+  this.render();
+}
+
+zoomPlot(deltaY, mouseX, mouseY) {
+  const rect = this.renderer.plotRect;
+  const bounds = this.plotView ?? this.renderer.lastPlotBounds;
+  if (!rect || !bounds) return;
+
+  const factor = deltaY > 0 ? 1.15 : 1 / 1.15;
+  const tx = Math.max(0, Math.min(1, (mouseX - rect.x) / rect.w));
+  const ty = Math.max(0, Math.min(1, 1 - (mouseY - rect.y) / rect.h));
+
+  const anchorX = bounds.minX + tx * (bounds.maxX - bounds.minX);
+  const anchorY = bounds.minY + ty * (bounds.maxY - bounds.minY);
+  const newW = (bounds.maxX - bounds.minX) * factor;
+  const newH = (bounds.maxY - bounds.minY) * factor;
+
+  // Guard against extreme zoom limits
+  if (newW < 1e-12 || newW > 1e12 || newH < 1e-12 || newH > 1e12) return;
+
+  this.plotView = {
+    minX: anchorX - tx * newW,
+    maxX: anchorX + (1 - tx) * newW,
+    minY: anchorY - ty * newH,
+    maxY: anchorY + (1 - ty) * newH,
+  };
+  this.render();
+}
+
+exportPlotPNG() {
+  this.renderer.exportPlotPNG(this.theme, this.plotSeries, this.plotView);
+}
 
   copy(e) {
     const doc = this.targetDoc;
@@ -838,6 +920,9 @@ export class Editor {
       {
         renamingTabId: this.renamingTabId,
         renameDoc: this.renameDoc,
+        bottomTab: this.bottomTab,
+        plotSeries: this.plotSeries,
+        plotView: this.plotView,
         consoleOpen: this.consoleOpen,
         consoleLogs: this.consoleLogs,
         consoleScrollY: this.consoleScrollY,

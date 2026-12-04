@@ -19,12 +19,14 @@ export class VM {
     maxSteps;
     maxCallDepth;
     handlers = [];
+    onPlot;
     steps = 0;
     invokeBound = (callee, args, loc) => this.invokeCallback(callee, args, loc);
     constructor(options = {}) {
         this.stdout = options.stdout ?? ((text) => console.log(text));
         this.maxSteps = options.maxSteps ?? 1_000_000;
         this.maxCallDepth = options.maxCallDepth ?? 1024;
+        this.onPlot = options.onPlot;
         registerCollectionConstructors(this.globals);
         registerBuiltinErrors(this.globals);
     }
@@ -518,7 +520,7 @@ export class VM {
                     }
                     case OpCode.IMPORT_BUILTIN: {
                         const modName = readStringConst();
-                        loadBuiltinModule(modName, this.globals, this.stdout, loc, this.invokeBound);
+                        loadBuiltinModule(modName, this.globals, this.stdout, loc, this.invokeBound, this.onPlot);
                         break;
                     }
                     case OpCode.RETURN: {
