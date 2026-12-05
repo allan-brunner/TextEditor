@@ -42,6 +42,12 @@ export class Editor {
       },
     ];
     this.consoleScrollY = 0;
+    this.consoleSelection = null;
+    this.consoleFocused = false;
+
+    this.fileHandles = new WeakMap();
+    this.saveStatus = null;
+    this.saveStatusTimer = null;
 
     this.plotView = null;
 
@@ -126,6 +132,7 @@ export class Editor {
       if (!clean) return;
       doc.insertText(clean);
     } else {
+      this.clearConsoleSelection(false);
       doc.insertText(normalized);
       this.onDocumentChanged(editLine);
       this.renderer.ensureVisibleCursor(doc, this.consoleOpen);
@@ -207,6 +214,7 @@ export class Editor {
       if (key === oldId) {
         doc.id = newId;
         updatedMap.set(newId, doc);
+        this.fileHandles.delete(doc);
       } else {
         updatedMap.set(key, doc);
       }
@@ -582,6 +590,7 @@ export class Editor {
     this.consoleOpenLine = false;
     this.consoleLogs = [];
     this.consoleScrollY = 0;
+    this.consoleSelection = null;
     this.render();
   }
 
@@ -597,6 +606,7 @@ export class Editor {
     const MAX_LOGS = 2000;
     if (this.consoleLogs.length > MAX_LOGS) {
       this.consoleLogs.splice(0, this.consoleLogs.length - MAX_LOGS);
+      this.consoleSelection = null;
     }
 
     const lineH = this.renderer.consoleLineHeight;
@@ -639,6 +649,7 @@ export class Editor {
     const MAX_LOGS = 2000;
     if (this.consoleLogs.length > MAX_LOGS) {
       this.consoleLogs.splice(0, this.consoleLogs.length - MAX_LOGS);
+      this.consoleSelection = null;
     }
 
     const lineH = this.renderer.consoleLineHeight;
@@ -649,6 +660,142 @@ export class Editor {
       this.consoleLogs.length * lineH - visibleH,
     );
     this.render();
+  }
+
+  clearConsoleSelection(shouldRender = true) {
+    const changed = Boolean(this.consoleSelection || this.consoleFocused);
+    this.consoleSelection = null;
+    this.consoleFocused = false;
+    if (changed && shouldRender) this.render();
+  }
+
+  getOrderedConsoleSelection() {
+    const sel = this.consoleSelection;
+    if (!sel) return null;
+    const { anchor, focus } = sel;
+    if (anchor.line === focus.line && anchor.col === focus.col) return null;
+    const forward =
+      anchor.line < focus.line ||
+      (anchor.line === focus.line && anchor.col <= focus.col);
+    return forward
+      ? { start: anchor, end: focus }
+      : { start: focus, end: anchor };
+  }
+
+  getConsoleSelectionText() {
+    const ordered = this.getOrderedConsoleSelection();
+    if (!ordered) return "";
+    const { start, end } = ordered;
+    const out = [];
+    for (let i = start.line; i <= end.line; i++) {
+      const lineText = this.consoleLogs[i]?.text ?? "";
+      const from = i === start.line ? start.col : 0;
+      const to = i === end.line ? end.col : lineText.length;
+      out.push(lineText.slice(from, to));
+    }
+    return out.join("\n");
+  }
+
+  selectConsoleAll() {
+    if (this.consoleLogs.length === 0) return;
+    const lastIdx = this.consoleLogs.length - 1;
+    this.consoleSelection = {
+      anchor: { line: 0, col: 0 },
+      focus: { line: lastIdx, col: (this.consoleLogs[lastIdx]?.text ?? "").length },
+    };
+    this.consoleFocused = true;
+    this.render();
+  }
+
+  selectConsoleWordAt(line, col) {
+    const text = this.consoleLogs[line]?.text ?? "";
+    if (!text) return;
+    const isWord = (ch) => /[a-zA-Z0-9_\u0370-\u03FF]/.test(ch);
+    let start = Math.min(col, text.length);
+    let end = start;
+    if (start > 0 && !isWord(text[start] ?? "") && isWord(text[start - 1])) {
+      start--;
+      end = start;
+    }
+    if (isWord(text[start] ?? "")) {
+      while (start > 0 && isWord(text[start - 1])) start--;
+      while (end < text.length && isWord(text[end])) end++;
+    } else if (start < text.length) {
+      end = start + 1;
+    }
+    this.consoleSelection = {
+      anchor: { line, col: start },
+      focus: { line, col: end },
+    };
+    this.consoleFocused = true;
+    this.render();
+  }
+
+  selectConsoleLineAt(line) {
+    const text = this.consoleLogs[line]?.text ?? "";
+    this.consoleSelection = {
+      anchor: { line, col: 0 },
+      focus: { line, col: text.length },
+    };
+    this.consoleFocused = true;
+    this.render();
+  }
+
+  flashSaveStatus(label) {
+    this.saveStatus = label;
+    if (this.saveStatusTimer) clearTimeout(this.saveStatusTimer);
+    this.saveStatusTimer = setTimeout(() => {
+      this.saveStatus = null;
+      this.saveStatusTimer = null;
+      this.render();
+    }, 1800);
+    this.render();
+  }
+
+  async saveActiveFileToDisk(saveAs = false) {
+    const doc = this.activeDoc;
+    if (!doc) return;
+
+    const text = doc.getText();
+    // Fire IndexedDB persistence without yielding before the user-gesture file picker
+    const idbSave = saveDocument({ id: doc.id, text, updatedAt: Date.now() });
+
+    if (typeof window.showSaveFilePicker === "function") {
+      try {
+        let handle = saveAs ? null : this.fileHandles.get(doc);
+        if (!handle) {
+          handle = await window.showSaveFilePicker({
+            suggestedName: doc.id,
+            types: [
+              {
+                description: "QED / Text files",
+                accept: { "text/plain": [".qed", ".txt"] },
+              },
+            ],
+          });
+          this.fileHandles.set(doc, handle);
+        }
+        const writable = await handle.createWritable();
+        await writable.write(text);
+        await writable.close();
+        await idbSave;
+        this.flashSaveStatus(`Saved ${handle.name}`);
+        return;
+      } catch (err) {
+        if (err?.name === "AbortError") return;
+        this.fileHandles.delete(doc);
+      }
+    }
+
+    await idbSave;
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = doc.id;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    this.flashSaveStatus(`Downloaded ${doc.id}`);
   }
 
   jumpToLocation(file, line, column) {
@@ -808,58 +955,64 @@ export class Editor {
   }
 
   resetPlotView() {
-  this.plotView = null;
-  this.render();
-}
+    this.plotView = null;
+    this.render();
+  }
 
-panPlot(dxPx, dyPx) {
-  const rect = this.renderer.plotRect;
-  const bounds = this.plotView ?? this.renderer.lastPlotBounds;
-  if (!rect || !bounds) return;
+  panPlot(dxPx, dyPx) {
+    const rect = this.renderer.plotRect;
+    const bounds = this.plotView ?? this.renderer.lastPlotBounds;
+    if (!rect || !bounds) return;
 
-  const dxWorld = -(dxPx / rect.w) * (bounds.maxX - bounds.minX);
-  const dyWorld = (dyPx / rect.h) * (bounds.maxY - bounds.minY);
+    const dxWorld = -(dxPx / rect.w) * (bounds.maxX - bounds.minX);
+    const dyWorld = (dyPx / rect.h) * (bounds.maxY - bounds.minY);
 
-  this.plotView = {
-    minX: bounds.minX + dxWorld,
-    maxX: bounds.maxX + dxWorld,
-    minY: bounds.minY + dyWorld,
-    maxY: bounds.maxY + dyWorld,
-  };
-  this.render();
-}
+    this.plotView = {
+      minX: bounds.minX + dxWorld,
+      maxX: bounds.maxX + dxWorld,
+      minY: bounds.minY + dyWorld,
+      maxY: bounds.maxY + dyWorld,
+    };
+    this.render();
+  }
 
-zoomPlot(deltaY, mouseX, mouseY) {
-  const rect = this.renderer.plotRect;
-  const bounds = this.plotView ?? this.renderer.lastPlotBounds;
-  if (!rect || !bounds) return;
+  zoomPlot(deltaY, mouseX, mouseY) {
+    const rect = this.renderer.plotRect;
+    const bounds = this.plotView ?? this.renderer.lastPlotBounds;
+    if (!rect || !bounds) return;
 
-  const factor = deltaY > 0 ? 1.15 : 1 / 1.15;
-  const tx = Math.max(0, Math.min(1, (mouseX - rect.x) / rect.w));
-  const ty = Math.max(0, Math.min(1, 1 - (mouseY - rect.y) / rect.h));
+    const factor = deltaY > 0 ? 1.15 : 1 / 1.15;
+    const tx = Math.max(0, Math.min(1, (mouseX - rect.x) / rect.w));
+    const ty = Math.max(0, Math.min(1, 1 - (mouseY - rect.y) / rect.h));
 
-  const anchorX = bounds.minX + tx * (bounds.maxX - bounds.minX);
-  const anchorY = bounds.minY + ty * (bounds.maxY - bounds.minY);
-  const newW = (bounds.maxX - bounds.minX) * factor;
-  const newH = (bounds.maxY - bounds.minY) * factor;
+    const anchorX = bounds.minX + tx * (bounds.maxX - bounds.minX);
+    const anchorY = bounds.minY + ty * (bounds.maxY - bounds.minY);
+    const newW = (bounds.maxX - bounds.minX) * factor;
+    const newH = (bounds.maxY - bounds.minY) * factor;
 
-  // Guard against extreme zoom limits
-  if (newW < 1e-12 || newW > 1e12 || newH < 1e-12 || newH > 1e12) return;
+    // Guard against extreme zoom limits
+    if (newW < 1e-12 || newW > 1e12 || newH < 1e-12 || newH > 1e12) return;
 
-  this.plotView = {
-    minX: anchorX - tx * newW,
-    maxX: anchorX + (1 - tx) * newW,
-    minY: anchorY - ty * newH,
-    maxY: anchorY + (1 - ty) * newH,
-  };
-  this.render();
-}
+    this.plotView = {
+      minX: anchorX - tx * newW,
+      maxX: anchorX + (1 - tx) * newW,
+      minY: anchorY - ty * newH,
+      maxY: anchorY + (1 - ty) * newH,
+    };
+    this.render();
+  }
 
-exportPlotPNG() {
-  this.renderer.exportPlotPNG(this.theme, this.plotSeries, this.plotView);
-}
+  exportPlotPNG() {
+    this.renderer.exportPlotPNG(this.theme, this.plotSeries, this.plotView);
+  }
 
   copy(e) {
+    const consoleText = this.getConsoleSelectionText();
+    if (consoleText) {
+      e.preventDefault();
+      e.clipboardData.setData("text/plain", consoleText);
+      return;
+    }
     const doc = this.targetDoc;
     const text = doc.getSelectionText();
     if (!text) return;
@@ -926,6 +1079,8 @@ exportPlotPNG() {
         consoleOpen: this.consoleOpen,
         consoleLogs: this.consoleLogs,
         consoleScrollY: this.consoleScrollY,
+        consoleSelection: this.getOrderedConsoleSelection(),
+        saveStatus: this.saveStatus,
         resizingConsole: Boolean(this.input?.resizingConsole),
         diagnostics: this.diagnostics,
         isRunning: this.isRunning,

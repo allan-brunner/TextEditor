@@ -50,6 +50,7 @@ self.onmessage = (e) => {
         }
       },
       onPlot: (command) => self.postMessage({ type: "plot", command }),
+      readFile: (filePath) => files[filePath],
     });
 
     vm.run(proto);

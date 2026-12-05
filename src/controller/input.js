@@ -112,6 +112,9 @@ export class InputController {
     this.resizingConsole = false;
     this.panningPlot = false;
     this.lastPanPos = null;
+    this.selectingConsole = false;
+    this.pendingConsoleError = null;
+    this.consoleDragOrigin = null;
 
     this._bindEvents();
     this._initCanvasInput();
@@ -136,6 +139,19 @@ export class InputController {
       if (this.panningPlot) {
         this.panningPlot = false;
         this.lastPanPos = null;
+        return;
+      }
+      if (this.selectingConsole) {
+        this.selectingConsole = false;
+        if (
+          this.pendingConsoleError &&
+          !this.editor.getOrderedConsoleSelection()
+        ) {
+          const err = this.pendingConsoleError;
+          this.editor.jumpToLocation(err.file, err.line, err.column);
+        }
+        this.pendingConsoleError = null;
+        this.consoleDragOrigin = null;
         return;
       }
     });
@@ -243,6 +259,8 @@ export class InputController {
       this.draggingRename = false;
       this.resizingConsole = false;
       this.panningPlot = false;
+      this.selectingConsole = false;
+      this.pendingConsoleError = null;
 
       if (hit.type === "completion_item") {
         this.editor.acceptCompletion(hit.index);
@@ -327,24 +345,50 @@ export class InputController {
           this.editor.toggleConsole();
         } else if (hit.type === "clear_console") {
           this.editor.clearConsole();
-        } else if (hit.type === "console_error") {
-          this.editor.jumpToLocation(hit.file, hit.line, hit.column);
-        } else if (hit.type === "console_body") {
-          const pr = this.editor.renderer.plotRect;
-          if (
-            this.editor.bottomTab === "plot" &&
-            pr &&
-            x >= pr.x && x <= pr.x + pr.w &&
-            y >= pr.y && y <= pr.y + pr.h
-          ) {
-            this.panningPlot = true;
-            this.lastPanPos = { x, y };
+        } else if (hit.type === "console_error" || hit.type === "console_body") {
+          if (this.editor.bottomTab === "plot") {
+            const pr = this.editor.renderer.plotRect;
+            if (
+              pr &&
+              x >= pr.x && x <= pr.x + pr.w &&
+              y >= pr.y && y <= pr.y + pr.h
+            ) {
+              this.panningPlot = true;
+              this.lastPanPos = { x, y };
+            }
+          } else {
+            const canvasH = this.canvas.height / this.editor.renderer.dpr;
+            const bodyTop =
+              canvasH -
+              this.editor.renderer.consoleHeight +
+              this.editor.renderer.consoleHeaderHeight;
+            if (y >= bodyTop) {
+              const pos = this.editor.renderer.posFromConsoleMouse(
+                x,
+                y,
+                this.editor.consoleLogs,
+                this.editor.consoleScrollY,
+              );
+              if (pos) {
+                this.selectingConsole = true;
+                this.pendingConsoleError = hit.type === "console_error" ? hit : null;
+                this.consoleDragOrigin = { x, y };
+                this.editor.consoleFocused = true;
+                this.editor.consoleSelection =
+                  shift && this.editor.consoleSelection
+                    ? { anchor: this.editor.consoleSelection.anchor, focus: pos }
+                    : { anchor: pos, focus: pos };
+                this.editor.render();
+              }
+            }
           }
         }
       }
       this.syncCaretBounds();
       return;
     }
+
+    this.editor.clearConsoleSelection(false);
 
     if (this.editor.renamingTabId) {
       this.editor.finishRenameTab(true);
@@ -397,6 +441,29 @@ export class InputController {
 
     const canvasH = this.canvas.height / renderer.dpr;
     if (this.editor.consoleOpen && y >= canvasH - renderer.consoleHeight) {
+      const bodyTop = canvasH - renderer.consoleHeight + renderer.consoleHeaderHeight;
+      if (this.editor.bottomTab !== "plot" && y >= bodyTop) {
+        const pos = renderer.posFromConsoleMouse(
+          x,
+          y,
+          this.editor.consoleLogs,
+          this.editor.consoleScrollY,
+        );
+        if (pos) {
+          if (now - this.lastClick < 300) {
+            this.nbClick++;
+            if (this.nbClick === 2) {
+              this.editor.selectConsoleWordAt(pos.line, pos.col);
+            } else if (this.nbClick >= 3) {
+              this.editor.selectConsoleLineAt(pos.line);
+              this.nbClick = 3;
+            }
+          } else {
+            this.nbClick = 1;
+          }
+          this.lastClick = now;
+        }
+      }
       return;
     }
 
@@ -427,6 +494,26 @@ export class InputController {
     if (this.panningPlot && this.lastPanPos) {
       this.editor.panPlot(x - this.lastPanPos.x, y - this.lastPanPos.y);
       this.lastPanPos = { x, y };
+      return;
+    }
+    if (this.selectingConsole && e.buttons === 1) {
+      e.preventDefault();
+      if (
+        this.consoleDragOrigin &&
+        Math.hypot(x - this.consoleDragOrigin.x, y - this.consoleDragOrigin.y) > 4
+      ) {
+        this.pendingConsoleError = null;
+      }
+      const pos = this.editor.renderer.posFromConsoleMouse(
+        x,
+        y,
+        this.editor.consoleLogs,
+        this.editor.consoleScrollY,
+      );
+      if (pos && this.editor.consoleSelection) {
+        this.editor.consoleSelection.focus = pos;
+        this.editor.render();
+      }
       return;
     }
     if (e.buttons === 1 && this.resizingConsole) {
@@ -832,9 +919,19 @@ export class InputController {
     switch (key) {
       case "a":
         e.preventDefault();
+        if (!isRenaming && this.editor.consoleFocused && this.editor.consoleOpen && this.editor.bottomTab !== "plot") {
+          this.editor.selectConsoleAll();
+          break;
+        }
         doc.selectAll();
         this.editor.resetCaretBlink();
         this.editor.render();
+        break;
+      case "s":
+        e.preventDefault();
+        if (!isRenaming) {
+          this.editor.saveActiveFileToDisk(e.shiftKey);
+        }
         break;
       case "j":
         e.preventDefault();

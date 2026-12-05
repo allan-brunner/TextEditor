@@ -55,6 +55,7 @@ export class Renderer {
       Math.min(48, this.consoleFontSize + 2 * -step),
     );
     this.consoleLineHeight = this.consoleFontSize + 6;
+    this.measure();
   }
 
   setConsoleHeight(newHeight) {
@@ -67,6 +68,8 @@ export class Renderer {
   measure() {
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.font = `${this.consoleFontSize}px ${this.fontFamily}`;
+    this.consoleCharWidth = ctx.measureText("M").width;
     ctx.font = `${this.fontSize}px ${this.fontFamily}`;
     this.charWidth = ctx.measureText("M").width;
   }
@@ -118,6 +121,27 @@ export class Renderer {
     const relX = mouseX - textX + renameDoc.scrollX;
     const maxCol = renameDoc.lineAt(0).content.length;
     return Math.max(0, Math.min(maxCol, Math.round(relX / charW)));
+  }
+
+  posFromConsoleMouse(x, y, logs, scrollY) {
+    if (!logs || logs.length === 0) return null;
+    const h = this.canvas.height / this.dpr;
+    const bodyTop = h - this.consoleHeight + this.consoleHeaderHeight;
+    const line = Math.max(
+      0,
+      Math.min(
+        logs.length - 1,
+        Math.floor((y - (bodyTop + 8) + scrollY) / this.consoleLineHeight),
+      ),
+    );
+    // "> " prefix is 2 monospace chars starting at x = 12
+    const textX = 12 + 2 * this.consoleCharWidth;
+    const lineText = logs[line]?.text ?? "";
+    const col = Math.max(
+      0,
+      Math.min(lineText.length, Math.round((x - textX) / this.consoleCharWidth)),
+    );
+    return { line, col };
   }
 
   hitTestUI(x, y, consoleOpen = false) {
@@ -437,6 +461,31 @@ export class Renderer {
 
     if (uiState.tutorialMenuOpen) {
       this._drawTutorialMenu(w, h, documents, theme, mousePos, uiState);
+    }
+
+    if (uiState.saveStatus) {
+      ctx.save();
+      ctx.font = `12px ${this.fontFamily}`;
+      ctx.textBaseline = "middle";
+      const padX = 12;
+      const pillH = 26;
+      const pillW = ctx.measureText(uiState.saveStatus).width + padX * 2;
+      const pillX = w - pillW - 14;
+      const pillY = editorTop + editorH - pillH - 12;
+
+      ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+      ctx.fillRect(pillX + 2, pillY + 2, pillW, pillH);
+
+      ctx.fillStyle = theme.get("topbarBg") ?? "#060911";
+      ctx.fillRect(pillX, pillY, pillW, pillH);
+
+      ctx.strokeStyle = theme.get("string") ?? "#a3be8c";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(pillX, pillY, pillW, pillH);
+
+      ctx.fillStyle = theme.get("string") ?? "#a3be8c";
+      ctx.fillText(uiState.saveStatus, pillX + padX, pillY + pillH / 2 + 1);
+      ctx.restore();
     }
 
     // Draw Custom Mouse Cursor on top of everything
@@ -952,6 +1001,21 @@ export class Renderer {
         ctx.fillRect(0, y - 2, w, lineH);
       }
 
+      const consoleSel = uiState.consoleSelection;
+      if (consoleSel && i >= consoleSel.start.line && i <= consoleSel.end.line) {
+        const cStart = i === consoleSel.start.line ? consoleSel.start.col : 0;
+        const cEnd = i === consoleSel.end.line ? consoleSel.end.col : entry.text.length;
+        const textX = 12 + 2 * this.consoleCharWidth;
+        const selW = Math.max(
+          (cEnd - cStart) * this.consoleCharWidth,
+          i < consoleSel.end.line ? this.consoleCharWidth * 0.5 : 0,
+        );
+        if (selW > 0) {
+          ctx.fillStyle = theme.get("selection") ?? "rgba(130, 170, 255, 0.3)";
+          ctx.fillRect(textX + cStart * this.consoleCharWidth, y - 2, selW, lineH);
+        }
+      }
+
       if (entry.type === "error") {
         ctx.fillStyle = theme.get("special") ?? "#f07178";
       } else if (entry.type === "warn") {
@@ -1020,6 +1084,11 @@ export class Renderer {
       y >= this.tutorialBoxRect.y &&
       y <= this.tutorialBoxRect.y + this.tutorialBoxRect.h;
 
+    const overConsoleText =
+      consoleOpen &&
+      uiState.bottomTab !== "plot" &&
+      y > editorBottom + this.consoleHeaderHeight;
+
     if (onResizeBorder) {
       // Draw vertical resize cursor (ns-resize ↕)
       ctx.beginPath();
@@ -1044,7 +1113,7 @@ export class Renderer {
       ((y > this.topBarHeight &&
         y < editorBottom - 4 &&
         x >= this.paddingWidth) ||
-        overRenameBox)
+        overRenameBox || overConsoleText)
     ) {
       // Draw I-Beam cursor
       const halfH = overRenameBox ? 7 : Math.round(this.lineHeight * 0.45);
