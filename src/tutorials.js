@@ -1,61 +1,122 @@
 export const QED_TUTORIALS = [
   {
-    id: "01_basics.qed",
+    id: "01_getting_started.qed",
     badge: "01",
-    title: "Basics, Numerics & Math",
-    subtitle: "let/const, BigInt !, Complex, 2π, ~=, ±",
+    title: "Getting Started",
+    subtitle: "Variables, type inference, strings & doc comments",
     content: `// ============================================================
-// Lesson 1: Basics, Numerics & Math
-// Click "▶ Run" (top right) to execute, or hover any symbol!
+// 01. Getting Started with QED
+// Click "▶ Run" to execute. Hover over any symbol for types & docs.
+// ============================================================
+
+import "io";
+
+// \`const\` declares an immutable binding; \`let\` declares a mutable one.
+// Types are inferred automatically, or written explicitly with \`: Type\`.
+/// Name of the language (hover over \`language\` below to see this doc!).
+const language = "QED";
+let visits: Int = 1;
+visits = visits + 1;
+
+// \`println\` prints a value with a newline; \`print\` omits the newline.
+// Using \`+\` with a String converts any value via its \`.toString\` form.
+print("Hello from " + language + "! ");
+println("Visit #" + visits);
+
+// Strings are immutable and come with familiar inspection & parsing helpers.
+let raw = "  42, 3.14, qed-lang  ";
+let parts = raw.trim.split(", ");
+
+let whole = parts[0].toInt;
+let ratio = parts[1].toDouble;
+let title = parts[2].upper;
+
+println("parsed  -> whole = " + whole + ", ratio = " + ratio);
+println("title   -> " + title + " (length " + title.length + ")");
+println("slice   -> " + title[0:3] + ", contains QED? " + ("QED" in title));
+println("replace -> " + title.replace("LANG", "MATH"));
+
+// Logical negation supports both \`!\` and the math symbol \`¬\`.
+let ready = !false && ¬(visits < 0);
+println("ready   -> " + ready);
+
+// TRY IT:
+// 1. Try reassigning \`language = "Other";\` to see QED's compile-time error.
+// 2. Type \`title.\` on a new line to browse all String properties & methods.
+`,
+  },
+  {
+    id: "02_numbers_and_math.qed",
+    badge: "02",
+    title: "Numbers & Math",
+    subtitle: "Numeric tower, Complex, 2π, ~=/± & math module",
+    content: `// ============================================================
+// 02. Numbers, Operators & the Math Module
+// Numeric tower: Int -> BigInt -> Float -> Double -> Complex
 // ============================================================
 
 import "io";
 import "math";
 
-/// Immutable constant (cannot be reassigned or mutated).
-const greeting = "Welcome to QED!";
-println(greeting);
+// 1. Exact vs. floating-point division, powers, and factorials
+println("17 / 5   = " + (17 / 5));      // True division -> Double (3.4)
+println("17 div 5 = " + (17 div 5));    // Truncating integer division -> Int (3)
+println("17 % 5   = " + (17 % 5));      // Remainder -> Int (2)
+println("2 ** 10  = " + (2 ** 10));     // Exponentiation (right-associative)
+println("6!       = " + 6!);            // Postfix factorial
 
-/// Mutable variable with inferred type Int.
-let count = 3;
-count = count + 1;
-println("count = " + count);
+// BigInt handles arbitrary-precision integers without overflow
+let n: BigInt = 30;
+println("30!      = " + n!);
 
-// Numeric tower: Int -> BigInt -> Float -> Double -> Complex
-let big: BigInt = 25;
-println("25! = " + big!);
+// 2. Compound assignment, increment/decrement & bitwise ops
+let acc = 10;
+acc += 5;
+acc *= 2;
+acc++;
+let flags = (1 << 3) | 5;
+println("acc = " + acc + ", flags = " + flags + ", bit 2 set? " + ((flags & 4) != 0));
 
-let z: Complex = 3 + 4i;
-println("z = " + z + ", |z| = " + z.abs + ", conj = " + z.conj);
+// 3. Complex numbers are first-class citizens
+let z = 3 + 4i;
+println("z = " + z + ", re = " + z.re + ", im = " + z.im);
+println("|z| = " + z.abs + ", arg = " + z.arg + ", conj = " + z.conj);
 
-// Implicit multiplication & approximate equality (~=, within / ±)
-let r = 2.0;
+// Euler's identity: e^(iπ) + 1 = 0
+let euler = cos(π) + 1i * sin(π);
+println("cos(π) + i·sin(π) ~= -1 -> " + (euler ~= -1));
+
+// 4. Math notation: Greek identifiers & implicit multiplication
+let r = 2.5;
+let θ = π / 3;
 let area = π * r ** 2;
 let circ = 2π * r;
-println("circle area = " + area + ", circ = " + circ);
-println("sin(π) ~= 0 -> " + (sin(π) ~= 0));
-println("1/10 + 2/10 ~= 3/10 -> " + ((1 / 10 + 2 / 10) ~= (3 / 10)));
-println("2.0001 ~= 2 within 1e-4 -> " + (2.0001 ~= 2 within 1e-4));
-println("2.0001 ~= 2 ± 1e-4 -> " + (2.0001 ~= 2 ± 1e-4));
+let poly = 2r ** 2 + 3r + 1;
+println("circle(r=" + r + "): area = " + area + ", circ = " + circ);
+println("2r² + 3r + 1 = " + poly + ", cos(π/3) ~= 0.5 -> " + (cos(θ) ~= 0.5));
 
-// print writes without a newline; println adds one
-print("Step ");
-print(1);
-println(" complete!");
+// 5. Approximate equality (\`~=\`) with default (1e-9) or custom tolerance
+println("0.1 + 0.2 == 0.3          -> " + ((0.1 + 0.2) == 0.3));
+println("0.1 + 0.2 ~= 0.3          -> " + ((0.1 + 0.2) ~= 0.3));
+println("2.0001 ~= 2 within 1e-4   -> " + (2.0001 ~= 2 within 1e-4));
+println("2.0001 ~= 2 ± 1e-4        -> " + (2.0001 ~= 2 ± 1e-4));
+
+// 6. Standard math functions (trig, logs, rounding, number theory)
+println("ln(e³) = " + ln(e ** 3) + ", round(3.7) = " + round(3.7));
+println("gcd(48, 18) = " + gcd(48, 18) + ", lcm(12, 18) = " + lcm(12, 18));
 
 // TRY IT:
-// 1. Hover over \`greeting\`, \`z\`, \`abs\`, or \`π\` to inspect their docs.
-// 2. Type \`z.\` below to explore Complex properties with autocomplete.
+// Compute the two roots of x² + 2x + 5 = 0 using Complex \`.sqrt\` (e.g. (-16 + 0i).sqrt)!
 `,
   },
   {
-    id: "02_control_flow.qed",
-    badge: "02",
-    title: "Expressions, Loops & Match",
-    subtitle: "blocks, if/=>, break <value> -> T?, match",
+    id: "03_control_flow.qed",
+    badge: "03",
+    title: "Control Flow & Optionals",
+    subtitle: "Expressions, loops, T? optionals & exhaustive match",
     content: `// ============================================================
-// Lesson 2: Expressions, Control Flow & Optionals
-// Blocks, if, loops, and match all evaluate to typed values.
+// 03. Expression-Oriented Control Flow & Optionals
+// Like Rust and Swift, blocks, if, loops, and match produce values.
 // ============================================================
 
 import "io";
@@ -68,241 +129,472 @@ const hypotenuse = {
 };
 println("hypotenuse = " + hypotenuse);
 
-// 2. if / else expressions (brace or '=>' syntax)
+// 2. \`if / else\` expressions (brace or \`=>\` form) and ternary \`? :\`
 let score = 88;
 let grade = if score >= 90 => "A"
   else if score >= 80 => "B"
   else => "C";
-println("grade = " + grade);
 
-// 3. Loops with \`break <value>\` produce an Optional (\`T?\`)
+let delta = -7;
+let magnitude = delta < 0 ? -delta : delta;
+println("grade = " + grade + ", |delta| = " + magnitude);
+
+// 3. \`while\` loops with \`continue\` and value-returning \`break\`
+let i = 0;
+let oddSum = 0;
+while i < 10 {
+  i++;
+  if i % 2 == 0 { continue; }
+  oddSum += i;
+}
+
+// Breaking with a value turns any loop into an Optional (\`T?\`).
+// If the loop finishes without hitting \`break\`, it evaluates to \`None\`.
+let k = 1;
+let firstSqOver50: Int? = while k <= 20 {
+  if k * k > 50 { break k; }
+  k++;
+};
+println("oddSum = " + oddSum + ", first k² > 50 -> " + firstSqOver50.unwrapOr(-1));
+
+// 4. \`for\` loops over ranges (\`to\` inclusive, \`until\` exclusive, \`by\` step)
 let nums = [3, 7, 12, 19, 25];
 let firstEven: Int? = for n in nums {
-  if n % 2 == 0 {
-    break n;
-  }
+  if n % 2 == 0 { break n; }
 };
-println("firstEven.isSome = " + firstEven.isSome);
-println("firstEven = " + firstEven.unwrapOr(-1));
+println("firstEven.isSome = " + firstEven.isSome + ", value = " + firstEven.unwrapOr(-1));
 
-// 4. Exhaustive match expressions with multi-patterns ('|')
-for x in [0 to 4] {
+// Use \`_\` when you don't need the loop variable
+let ticks = 0;
+for _ in [0 until 4] { ticks++; }
+println("ticks = " + ticks);
+
+// 5. Exhaustive \`match\` expressions (multi-patterns \`|\`, signed literals, Optionals)
+for x in [-1 to 3] {
   let label = match x {
+    -1 => "negative",
     0 => "zero",
     1 | 2 => "small",
-    3 => "three",
-    _ => "many"
+    _ => "larger"
   };
   println(x + " -> " + label);
 }
 
+let status = match firstEven {
+  None => "no even number found",
+  12 => "found twelve",
+  _ => "found an even number"
+};
+println("status -> " + status);
+
 // TRY IT:
-// Remove 12 from \`nums\` and run again to see \`unwrapOr(-1)\` kick in.
+// 1. Remove 12 from \`nums\` and re-run to watch \`firstEven\` become \`None\`.
+// 2. Delete the \`_ =>\` arm in \`match x\` to see QED's exhaustiveness check.
 `,
   },
   {
-    id: "03_functions.qed",
-    badge: "03",
-    title: "Functions, Overloading & Closures",
-    subtitle: ": Void hoisting, =>, overloads, closures",
+    id: "04_functions.qed",
+    badge: "04",
+    title: "Functions & Closures",
+    subtitle: "Hoisting, computed funcs, overloading & closures",
     content: `// ============================================================
-// Lesson 3: Functions, Overloading, Closures & Doc Comments
+// 04. Functions, Overloading & Closures
 // ============================================================
 
 import "io";
 import "math";
 
-// 1. Explicit return types (including : Void) hoist so you can call early
-banner("Functions & Overloading");
+// 1. Functions with an explicit return type (including \`: Void\`) hoist,
+//    allowing forward calls and mutual recursion.
+banner("Functions in QED");
+println("isEven(6) = " + isEven(6) + ", isOdd(6) = " + isOdd(6));
 
 /// Prints a formatted section header.
 func banner(title: String): Void {
   println("=== " + title + " ===");
 }
 
-// 2. Parameterless auto-invoked functions (no '()' needed at call site)
-/// Computes the golden ratio φ = (1 + √5) / 2.
+func isEven(n: Int): Boolean => n == 0 ? true : isOdd(n - 1);
+func isOdd(n: Int): Boolean => n == 0 ? false : isEven(n - 1);
+
+// 2. Single-expression functions (\`=>\`) & inferred return types
+//    (inferred functions must be declared before they are called)
+func cube(x: Int) => x ** 3;
+println("cube(4) = " + cube(4));
+
+// 3. Parameterless computed functions: omit \`()\` at both definition & call site
+/// The golden ratio φ = (1 + √5) / 2.
 func phi: Double => (1 + 5.sqrt) / 2;
-println("phi = " + phi);
+println("φ = " + phi);
 
-// 3. Function overloading (resolved statically by most-specific match)
-/// Area of a circle given its radius.
-func area(r: Double): Double => π * r ** 2;
+// 4. Static overloading (resolved at compile time by most-specific match)
+/// 1D magnitude of a scalar.
+func norm(x: Double): Double => x.abs;
 
-/// Area of a rectangle given width and height.
-func area(w: Double, h: Double): Double => w * h;
+/// 2D Euclidean magnitude.
+func norm(x: Double, y: Double): Double => (x ** 2 + y ** 2).sqrt;
 
-println("circle(3) = " + area(3));
-println("rect(4, 5) = " + area(4, 5));
+println("norm(-7) = " + norm(-7) + ", norm(3, 4) = " + norm(3, 4));
 
-// 4. First-class functions & stateful closures
-/// Creates an incrementing counter starting after \`start\`.
+// First-class references to overloaded functions are disambiguated by target type
+let norm1D: (Double) -> Double = norm;
+println("norm1D(-9.5) = " + norm1D(-9.5));
+
+// 5. Higher-order functions & stateful closures
+func applyTwice(f: (Int) -> Int, x: Int): Int => f(f(x));
+println("applyTwice(cube, 2) = " + applyTwice(cube, 2));
+
+/// Returns a closure that increments and yields its own private counter.
 func makeCounter(start: Int): () -> Int {
-  let n = start;
+  let current = start;
   func next(): Int {
-    n = n + 1;
-    return n;
+    current++;
+    return current;
   }
   return next;
 }
 
-let counter = makeCounter(10);
-println("counter: " + counter() + ", " + counter() + ", " + counter());
+let c1 = makeCounter(10);
+let c2 = makeCounter(100);
+println("c1: " + c1() + ", " + c1() + " | c2: " + c2());
 
 // TRY IT:
-// Hover over \`phi\`, \`banner\`, or \`area(3)\` to read their /// doc cards!
+// Add a 3D overload \`func norm(x: Double, y: Double, z: Double): Double\`
+// and verify that \`norm(2, 3, 6)\` evaluates to 7!
 `,
   },
   {
-    id: "04_linalg_collections.qed",
-    badge: "04",
-    title: "Linear Algebra, Collections & Values",
-    subtitle: "Vector, Matrix, Set/Map/Heap, value semantics",
+    id: "05_collections.qed",
+    badge: "05",
+    title: "Collections & Value Semantics",
+    subtitle: "List, Set, Map, Deque, Heap & deep const safety",
     content: `// ============================================================
-// Lesson 4: Linear Algebra, Collections & Value Semantics
+// 05. Built-in Collections & Value Semantics
+// Coming from Python: collections in QED are VALUE types (like Swift),
+// not shared references, copying a List/Map/Vector never aliases it.
+// ============================================================
+
+import "io";
+
+// 1. List<T>: literals, ranges, slicing, and Optionals on endpoints
+let evens = [0 to 10 by 2];
+println("evens = " + evens + ", slice[1:4] = " + evens[1:4]);
+println("first = " + evens.first.unwrapOr(-1) + ", last = " + evens.last.unwrapOr(-1));
+
+let unsorted = [4, 1, 3, 2];
+println("sorted = " + unsorted.sorted() + ", reversed = " + unsorted.reverse());
+
+// 2. Set<T>: mathematical set algebra (\`union\`, \`inter\`, \`\\\`, \`in\`)
+let primes = {2, 3, 5, 7};
+let odds = {1, 3, 5, 7, 9};
+println("union = " + (primes union odds));
+println("inter = " + (primes inter odds));
+println("diff  = " + (primes \\ odds) + ", 2 in primes? " + (2 in primes));
+
+// 3. Map<K, V>: empty maps/sets require a type annotation
+let scores: Map<String, Int> = {"Ada": 99, "Euler": 100};
+scores["Gauss"] = 100;
+println("Ada     = " + scores.get("Ada").unwrapOr(0));
+println("Noether = " + scores.get("Noether").unwrapOr(0));
+println("keys    = " + scores.keys);
+
+// 4. Deque<T> (double-ended queue) & Heap<T> (min-heap priority queue)
+let dq = Deque([2, 3]);
+dq.pushFront(1);
+dq.pushBack(4);
+println("deque front/back = " + dq.popFront().unwrapOr(0) + ", " + dq.popBack().unwrapOr(0));
+
+let pq = Heap([5, 1, 4, 2, 3]);
+pq.push(0);
+println("heap peek = " + pq.peek.unwrapOr(-1) + ", pop = " + pq.pop().unwrapOr(-1));
+println("heap sorted = " + pq.toList());
+
+// 5. Value semantics & deep \`const\` immutability
+//    Assigning or passing a collection copies its value independently.
+//    \`const\` variables and function parameters cannot be mutated in place.
+const baseline: List<Int> = [1, 2, 3];
+let draft = baseline;
+draft.push(4);
+println("baseline = " + baseline + " (unchanged!)");
+println("draft    = " + draft);
+
+// Function parameters are \`const\` by default; use non-mutating methods or copy to \`let\`.
+func withBonus(xs: List<Int>, v: Int): List<Int> => xs.appending(v);
+println("withBonus = " + withBonus(baseline, 99));
+
+// TRY IT:
+// Try writing \`baseline.push(10);\` above to see QED enforce deep \`const\` safety.
+`,
+  },
+  {
+    id: "06_lambdas.qed",
+    badge: "06",
+    title: "Lambdas & Data Pipelines",
+    subtitle: "Arrow lambdas, contextual typing, map/filter/reduce",
+    content: `// ============================================================
+// 06. Lambdas & Functional Pipelines
+// ============================================================
+
+import "io";
+
+// 1. Standalone lambdas: single-expression or block-bodied
+const square = (x: Int) => x * x;
+const clamp = (x: Double, lo: Double, hi: Double): Double => {
+  if x < lo { return lo; }
+  if x > hi { return hi; }
+  x
+};
+println("square(7) = " + square(7) + ", clamp(12, 0, 10) = " + clamp(12.0, 0.0, 10.0));
+
+// 2. Contextual type inference: inside pipelines, parameter types are inferred!
+const readings = [12.4, -3.0, 15.8, 14.2, -1.5, 18.0, 16.6];
+
+// Keep only positive sensor readings and compute mean & standard deviation
+const valid = readings.filter(x => x > 0);
+const mean = valid.reduce(0.0, (acc, x) => acc + x) / valid.length;
+const variance = valid
+  .map(x => (x - mean) ** 2)
+  .reduce(0.0, (acc, d) => acc + d) / valid.length;
+
+println("valid readings = " + valid);
+println("mean = " + mean + ", stddev = " + variance.sqrt);
+
+// 3. Searching (\`find\` -> T?), predicates (\`any\`/\`all\`), \`flatMap\`, \`sortedBy\`
+let firstHigh: Double? = valid.find(x => x > 16.0);
+let allPositive = valid.all(x => x > 0);
+let hasOutlier = valid.any(x => x > 25.0);
+let topDown = valid.sortedBy((a, b) => a > b);
+
+println("first > 16  = " + firstHigh.unwrapOr(-1.0));
+println("allPositive = " + allPositive + ", hasOutlier = " + hasOutlier);
+println("descending  = " + topDown);
+
+// \`flatMap\` flattens nested Lists; \`_\` ignores unused parameters
+let pairs = [1, 2, 3].flatMap(n => [n, n * 10]);
+let zeros = [1 to 4].map(_ => 0);
+println("flatMap = " + pairs + ", zeros = " + zeros);
+
+// \`forEach\` runs side effects
+print("scaled: ");
+[1 to 4].forEach(n => print((n * 5) + " "));
+println("");
+
+// TRY IT:
+// Compute the sum of squares of odd numbers from 1 to 20 in one chained pipeline!
+`,
+  },
+  {
+    id: "07_linear_algebra.qed",
+    badge: "07",
+    title: "Linear Algebra",
+    subtitle: "Vector, Matrix, dot/cross, det/inv & solving Ax = b",
+    content: `// ============================================================
+// 07. First-Class Vectors & Matrices
 // ============================================================
 
 import "io";
 import "linalg";
 
-// 1. Vectors: dot product ('*'), cross product ('cross'), norm & unit
-let u = <1.0, 0.0, 0.0>;
-let v = <0.0, 1.0, 0.0>;
-let w = u cross v;
-println("u cross v = " + w);
-println("u * v = " + (u * v) + ", ||<3, 4>|| = " + <3, 4>.norm);
+// 1. Vectors use angle brackets \`<...>\`
+let u = <1.0, 2.0, 3.0>;
+let v = <4.0, 5.0, 6.0>;
 
-// 2. Matrices: transpose (.T), determinant (.det), inverse (.inv)
+println("u + v     = " + (u + v));
+println("2 * u     = " + (2 * u));
+println("u · v     = " + (u * v));           // Dot product
+println("u × v     = " + (u cross v));       // 3D cross product
+println("||<3,4>|| = " + <3, 4>.norm + ", unit = " + <3, 4>.unit);
+
+// Functional pipelines work directly on Vectors and Matrices
+let posNorm = <1.0, -2.0, 3.0, -4.0>
+  .filter(x => x > 0)
+  .map(x => x ** 2)
+  .reduce(0.0, (a, b) => a + b)
+  .sqrt;
+println("norm of positive entries = " + posNorm);
+
+// 2. Matrices separate rows with \`;\`
 let A = <4.0, 7.0; 2.0, 6.0>;
-let Ainv = A.inv;
-println("A = " + A);
-println("det(A) = " + A.det + ", trace(A) = " + A.trace);
-println("A * A^-1 ~= I2 -> " + (A * Ainv ~= identity(2)));
+println("A (" + A.rows + "x" + A.cols + ") = " + A);
+println("A^T   = " + A.T);
+println("det   = " + A.det + ", trace = " + A.trace);
+println("A²    = " + (A ** 2));
+println("A^-1  = " + A.inv);
+println("A * A^-1 ~= I₂ -> " + (A * A.inv ~= identity(2)));
 
-// 3. Dynamic ranges, lists & slicing
-let evens = [0 to 10 by 2];
-println("evens = " + evens + ", slice[1:4] = " + evens[1:4]);
+// 3. Solving a linear system A * x = b
+let b = <1.0, 2.0>;
+let x = A.inv * b;
+println("solution x = " + x + ", verified? " + ((A * x) ~= b));
 
-// 4. Set algebra (union, inter, \\)
-let s1 = {1, 2, 3};
-let s2 = {2, 3, 4};
-println("union = " + (s1 union s2));
-println("inter = " + (s1 inter s2));
-println("diff  = " + (s1 \\ s2));
+// 4. Indexing, row iteration, elementwise mapping & constructors
+println("A[0, 1] = " + A[0, 1] + ", row 0 = " + A[0]);
 
-// 5. Maps & Min-Heaps
-let scores = {"Ada": 99, "Euler": 100};
-println("Ada -> " + scores.get("Ada").unwrapOr(0));
+let total = 0.0;
+for row in A { total += row.sum; }
+println("sum of A = " + total);
+println("doubled  = " + A.map(c => 2 * c));
+println("zeros    = " + zeros(2, 3) + ", zeroVec = " + zeroVec(3));
 
-let pq = Heap([5, 1, 4, 2, 3]);
-println("sorted via Heap = " + pq.toList());
-
-// 6. Mutable value semantics & deep \`const\` immutability
-// Copying a List/Vector/Matrix creates an independent value; \`const\` prevents mutation.
-const orig: List<Int> = [1 to 5];
-let copy = orig;
-copy.push(10);
-println("orig = " + orig);
-println("copy = " + copy);
+// Like Lists, Vectors & Matrices have value semantics (no accidental aliasing)
+let B = A;
+B[0, 0] = 99.0;
+println("A[0, 0] is still " + A[0, 0] + " (B[0, 0] = " + B[0, 0] + ")");
 
 // TRY IT:
-// 1. Try adding \`orig.push(99);\` above, QED rejects mutating a \`const\` list!
-// 2. Type \`A.\` or \`pq.\` below (or press Ctrl+Space) to see all members.
+// Build a 3x3 rotation matrix around the Z axis by θ = π/2 and apply it to <1, 0, 0>!
 `,
   },
   {
-    id: "05_classes.qed",
-    badge: "05",
-    title: "Classes, Inheritance & super",
-    subtitle: "inherits, multiple init, super, overrides",
+    id: "08_classes.qed",
+    badge: "08",
+    title: "Classes, Encapsulation & Inheritance",
+    subtitle: "public/protected/private, init, inherits & super",
     content: `// ============================================================
-// Lesson 5: Classes, Inheritance, Overloading & super
+// 08. Classes, Visibility & Inheritance
+// Visibility:
+//   - public (default): accessible anywhere
+//   - protected: accessible inside the declaring class & subclasses
+//   - private: accessible ONLY inside the declaring class (true isolation)
 // ============================================================
 
 import "io";
 import "math";
 
-/// Base class for 2D geometric shapes.
-class Shape {
-  /// Display label of the shape.
-  let label: String = "Shape";
+// Part 1: Encapsulation & class-private access on a mathematical type
+/// Exact rational number p/q kept in lowest terms.
+class Rational {
+  private let num: Int = 0;
+  private let den: Int = 1;
 
-  func init() {}
-  func init(label: String) {
+  private func normalize(): Void {
+    if this.den < 0 {
+      this.num = -this.num;
+      this.den = -this.den;
+    }
+    let g = gcd(this.num, this.den);
+    if g > 1 {
+      this.num = this.num div g;
+      this.den = this.den div g;
+    }
+  }
+
+  /// Overloaded constructors: from an integer or from numerator/denominator.
+  func init(n: Int) {
+    this.num = n;
+    this.den = 1;
+  }
+
+  func init(n: Int, d: Int) {
+    this.num = n;
+    this.den = d == 0 ? 1 : d;
+    this.normalize();
+  }
+
+  /// Class-private: methods can read private fields of another \`Rational\`.
+  func add(other: Rational): Rational =>
+    Rational(this.num * other.den + other.num * this.den, this.den * other.den);
+
+  /// Parameterless computed property.
+  func toDouble: Double => this.num / this.den;
+
+  func format(): String =>
+    this.den == 1 ? ("" + this.num) : (this.num + "/" + this.den);
+}
+
+let half = Rational(2, 4);
+let third = Rational(1, 3);
+let sum = half.add(third);
+println(half.format() + " + " + third.format() + " = " + sum.format() + " (" + sum.toDouble + ")");
+
+// Part 2: Inheritance, protected members, \`super\`, overrides & private isolation
+class Shape {
+  private let id: Int = 0;
+  protected let label: String = "Shape";
+
+  // Protected init: subclasses can call \`super.init(...)\`, external code cannot.
+  protected func init(id: Int, label: String) {
+    this.id = id;
     this.label = label;
   }
 
-  /// Surface area of the shape.
-  func area(): Double => 0.0;
+  private func internalTag(): String => "#" + this.id + " " + this.label;
+  protected func header(): String => this.internalTag();
 
-  /// Human-readable summary.
-  func describe(): String => this.label + " (area = " + this.area() + ")";
+  public func area: Double => 0.0;
+  func describe(): String => this.header() + " (area = " + this.area + ")";
+  func sameId(other: Shape): Boolean => this.id == other.id;
 }
 
-/// Circle defined by its radius.
 class Circle inherits Shape {
-  let radius: Double = 1.0;
+  // True private isolation: Circle's \`private let id\` never collides with Shape's!
+  private let id: String = "circle";
+  private let radius: Double = 1.0;
 
-  /// Creates a unit circle.
-  func init() {
-    super.init("UnitCircle");
-  }
-
-  /// Creates a circle with a custom radius.
-  func init(radius: Double) {
-    super.init("Circle");
+  func init(id: Int, radius: Double) {
+    super.init(id, "Circle");
     this.radius = radius;
   }
 
-  func area(): Double => π * this.radius ** 2;
+  // Overrides may widen visibility (protected -> public), never narrow it.
+  public func header(): String => super.header() + " [" + this.id + "]";
+  func area: Double => π * this.radius ** 2;
   func describe(): String => super.describe() + ", r = " + this.radius;
 }
 
-/// Axis-aligned rectangle.
 class Rect inherits Shape {
-  let w: Double = 1.0;
-  let h: Double = 1.0;
+  private let w: Double = 1.0;
+  private let h: Double = 1.0;
 
-  func init(w: Double, h: Double) {
-    super.init("Rect");
+  func init(id: Int, w: Double, h: Double) {
+    super.init(id, "Rect");
     this.w = w;
     this.h = h;
   }
 
-  func area(): Double => this.w * this.h;
+  func area: Double => this.w * this.h;
 }
 
-// Polymorphic list of shapes
-let shapes: List<Shape> = [Circle(), Circle(2.5), Rect(3.0, 4.0)];
+let c = Circle(1, 2.5);
+let r = Rect(1, 3.0, 4.0);
+let shapes: List<Shape> = [c, r];
 for s in shapes {
   println(s.describe());
 }
+println("same Shape id? " + c.sameId(r));
+
+// Bound methods are first-class values
+let describeCircle: () -> String = c.describe;
+println("bound call -> " + describeCircle());
 
 // TRY IT:
-// Add a \`class Square inherits Rect\` with \`func init(side: Double)\`
-// calling \`super.init(side, side)\`, and append \`Square(5.0)\` to \`shapes\`!
+// 1. Try \`println(half.num);\` or \`Shape(0, "raw");\`, QED blocks both at compile time!
+// 2. Type \`c.\` below to see autocomplete automatically hide private & protected members.
 `,
   },
   {
-    id: "06_error_handling.qed",
-    badge: "06",
-    title: "Typed throws & try / catch",
-    subtitle: "Error hierarchy, throws E, catch arms, finally",
+    id: "09_error_handling.qed",
+    badge: "09",
+    title: "Error Handling & File I/O",
+    subtitle: "Typed throws, try/catch/finally & workspace files",
     content: `// ============================================================
-// Lesson 6: Typed throws & match-style try / catch / finally
+// 09. Typed Error Handling & File I/O
+// Built-in hierarchy: Error -> MathError, BoundsError, ValueError
+// Functions declare \`throws E\` like Swift, and \`catch\` matches
+// error types cleanly like Rust, keeping math formulas clutter-free.
 // ============================================================
 
 import "io";
 import "linalg";
 
-/// Custom error subclass inheriting from built-in MathError.
+// 1. Define a domain-specific error subclass
 class SingularError inherits MathError {
   func init(msg: String) {
     super.init(msg);
   }
 }
 
-/// Solves A * x = b, explicitly declaring that it may throw MathError.
+/// Solves A * x = b, throwing SingularError (a MathError) if det(A) ≈ 0.
 func solve(A: Matrix, b: Vector): Vector throws MathError {
   if A.det ~= 0 within 1e-12 {
     throw SingularError("Matrix is singular (det = 0)");
@@ -310,19 +602,20 @@ func solve(A: Matrix, b: Vector): Vector throws MathError {
   return A.inv * b;
 }
 
-/// Composing throwing functions stays clean: no '?' or 'try' clutter in formulas.
+/// Composing throwing functions needs no noisy \`try\` or \`?\` inside formulas.
 func leastSquares(A: Matrix, b: Vector): Vector throws MathError =>
   solve(A.T * A, A.T * b);
 
-// 1. Top-level scripts can call throwing functions directly
-const A = <4.0, 7.0; 2.0, 6.0>;
-const b = <1.0, 2.0>;
-println("solve(A, b) = " + solve(A, b));
+// 2. Top-level scripts may call throwing functions directly
+const okA = <4.0, 7.0; 2.0, 6.0>;
+const rhs = <1.0, 2.0>;
+println("solve = " + solve(okA, rhs));
 
-// 2. Expression-oriented, match-style try / catch / finally
+// 3. Expression-oriented \`try / catch / finally\`
+//    Put more specific subclasses before their parent types.
 const singular = <1.0, 2.0; 2.0, 4.0>;
-let fallback = try {
-  leastSquares(singular, b)
+let solution = try {
+  leastSquares(singular, rhs)
 } catch {
   e: SingularError => {
     println("Caught SingularError: " + e.message);
@@ -333,22 +626,90 @@ let fallback = try {
     zeroVec(2)
   }
 } finally {
-  println("Solver finished.");
+  println("Solver cleanup complete.");
 };
-println("fallback = " + fallback);
+println("recovered vector = " + solution);
 
-// 3. Built-in VM traps are catchable as MathError, BoundsError, or ValueError
-let safeDiv = try { 1 / 0 } catch { e: MathError => { println(e); 0.0 } };
+// 4. Built-in runtime traps are catchable typed errors too
+let safeDiv = try { 1 / 0 } catch { _: MathError => 0.0 };
 let safeIdx = try { [10, 20][5] } catch { _: BoundsError => -1 };
+let safeNum = try { "42x".toInt } catch { e: ValueError => { println("Parse: " + e.message); 0 } };
 let missing: Int? = None;
-let safeOpt = try { missing.unwrap() } catch { _: ValueError => 0 };
-println("recovered: " + safeDiv + ", " + safeIdx + ", " + safeOpt);
+let safeOpt = try { missing.unwrap() } catch { _: ValueError => -1 };
+println("traps recovered -> " + safeDiv + ", " + safeIdx + ", " + safeNum + ", " + safeOpt);
+
+// 5. Reading workspace files safely with \`fileExists\` / \`readLines\` / \`readFile\`
+let lines: List<String> = if fileExists("data.txt") {
+  try { readLines("data.txt") } catch { _: ValueError => [] }
+} else {
+  ["(Create a 'data.txt' tab in the IDE to read it here!)"]
+};
+println("file check -> " + lines[0]);
 
 // TRY IT:
-// 1. Remove \`throws MathError\` from \`leastSquares\` to see QED catch the
-//    unhandled error at compile time!
-// 2. Swap the \`MathError\` arm above \`SingularError\` to see unreachable
-//    catch-arm detection in action.
+// 1. Remove \`throws MathError\` from \`leastSquares\` to see QED catch the unhandled error.
+// 2. Swap the \`MathError\` arm above \`SingularError\` to see unreachable-arm detection.
+`,
+  },
+  {
+    id: "10_calculus_and_plotting.qed",
+    badge: "10",
+    title: "Calculus & Plotting",
+    subtitle: "deriv, integrate, findZero, grad, hessian & plot",
+    content: `// ============================================================
+// 10. Numerical Calculus & Live Plotting
+// Run this lesson and check both the Console and Plot panels!
+// ============================================================
+
+import "io";
+import "math";
+import "analysis";
+import "plot";
+
+// 1. Higher-order derivatives: \`deriv\`, \`nthDeriv\`, and single-point \`diff\`
+//    Consider f(x) = x³ - 3x + 1 (3 real roots, extrema at x = -1 and x = +1).
+const f = (x: Double) => x ** 3 - 3x + 1;
+const f1 = deriv(f);
+const f2 = deriv(f1);
+const f3 = nthDeriv(f, 3);
+
+println("f'(0)  = " + f1(0.0) + "  (exact: -3)");
+println("f''(1) = " + f2(1.0) + "   (exact:  6)");
+println("f'''   = " + f3(0.0) + "   (exact:  6)");
+println("d/dx sin(0) = " + diff(sin, 0.0));
+
+// 2. Definite integration & the Fundamental Theorem of Calculus
+let area = integrate(f, -2.0, 2.0);
+let ftc = integrate(f1, -1.0, 2.0);
+println("∫ f(x) dx  [-2, 2] = " + area + " (exact: 4)");
+println("∫ f'(x) dx [-1, 2] = " + ftc + " (f(2)-f(-1) = " + (f(2.0) - f(-1.0)) + ")");
+
+// 3. Root-finding (\`findZero\` via Brent's method, \`newton\`) & optimization
+let r1 = findZero(f, -2.5, -1.0);
+let r2 = findZero(f, 0.0, 1.0);
+let r3 = newton(f, 2.0);
+let xMin = findZero(f1, 0.0, 2.0);
+println("roots -> " + r1 + ", " + r2 + ", " + r3);
+println("local minimum at x = " + xMin + ", f(xMin) = " + f(xMin));
+
+// 4. Multivariable calculus: gradient, Jacobian & Hessian
+let g = grad(v => v[0] ** 2 + 2 * v[0] * v[1] + 3 * v[1] ** 2, <1.0, 2.0>);
+let J = jacobian(v => <v[0] ** 2 * v[1], 5 * v[0] + v[1] ** 3>, <2.0, 3.0>);
+let H = hessian(v => v[0] ** 3 + 2 * v[0] * v[1] + v[1] ** 2, <1.0, 2.0>);
+println("∇g(1, 2) = " + g);
+println("Jacobian = " + J);
+println("Hessian  = " + H);
+
+// 5. Visualizing curves & discovered points in the IDE plot panel
+clearPlot();
+plot(f, -2.2, 2.2);
+plot(f1, -2.2, 2.2);
+scatter([r1, r2, r3], [0.0, 0.0, 0.0]);
+
+// TRY IT:
+// Replace the plot calls above with a complex parametric rose curve:
+//   clearPlot();
+//   plotComplex(t => (1 + 0.35 * cos(5 * t)) * (cos(t) + 1i * sin(t)), 0, 2π);
 `,
   },
 ];
