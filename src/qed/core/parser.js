@@ -133,6 +133,10 @@ export class Parser {
         }
     }
     parseStatement() {
+        if (this.match(TokenType.PUBLIC, TokenType.PROTECTED, TokenType.PRIVATE)) {
+            const tok = this.previous();
+            throw new ParseError(`Visibility modifier '${tok.lexeme}' can only be used on class members.`, tok);
+        }
         if (this.match(TokenType.LET)) {
             return this.parseVarDecl(false);
         }
@@ -207,30 +211,41 @@ export class Parser {
         if (this.match(TokenType.RIGHT_BRACE)) {
             return { kind: "ClassDecl", identifier, inherits, members: [], docComment };
         }
-        let members = [];
+        const members = [];
         while (!this.check(TokenType.RIGHT_BRACE) && !this.isAtEnd()) {
-            if (this.match(TokenType.LET, TokenType.CONST, TokenType.FUNC)) {
-                members.push(this.parseMemberDecl());
-            }
-            else {
-                const tok = this.peek();
-                throw new ParseError(`Expected 'let', 'const', or 'func' in class body.`, tok);
-            }
+            members.push(this.parseMemberDecl());
         }
         this.consume(TokenType.RIGHT_BRACE, "Expected '}' after class body.");
         return { kind: "ClassDecl", identifier, inherits, members, docComment };
     }
     parseMemberDecl() {
-        if (this.previous().type === TokenType.LET) {
-            return this.parseVarDecl(false);
+        let visibility = "public";
+        let leadingDoc;
+        if (this.match(TokenType.PUBLIC, TokenType.PROTECTED, TokenType.PRIVATE)) {
+            const visTok = this.previous();
+            visibility = visTok.lexeme;
+            leadingDoc = visTok.docComment;
+            if (this.check(TokenType.PUBLIC) ||
+                this.check(TokenType.PROTECTED) ||
+                this.check(TokenType.PRIVATE)) {
+                const dup = this.peek();
+                throw new ParseError(`Duplicate visibility modifier '${dup.lexeme}'.`, dup);
+            }
         }
-        if (this.previous().type === TokenType.CONST) {
-            return this.parseVarDecl(true);
+        if (this.match(TokenType.LET)) {
+            return this.parseVarDecl(false, visibility, leadingDoc);
         }
-        return this.parseFuncDecl();
+        if (this.match(TokenType.CONST)) {
+            return this.parseVarDecl(true, visibility, leadingDoc);
+        }
+        if (this.match(TokenType.FUNC)) {
+            return this.parseFuncDecl(visibility, leadingDoc);
+        }
+        const tok = this.peek();
+        throw new ParseError(`Expected 'let', 'const', or 'func' in class body.`, tok);
     }
-    parseFuncDecl() {
-        const docComment = this.previous().docComment;
+    parseFuncDecl(visibility, leadingDoc) {
+        const docComment = leadingDoc ?? this.previous().docComment;
         const identifier = this.consume(TokenType.IDENT, "Expected identifier after 'func'.");
         let params = [];
         const hasParens = this.match(TokenType.LEFT_PAREN);
@@ -264,10 +279,20 @@ export class Parser {
             body = this.parseExpression();
             this.consume(TokenType.SEMICOLON, "Expected ';' after function declaration with '=>'.");
         }
-        return { kind: "FuncDecl", identifier, hasParens, params, body, returnType, throwsType, docComment };
+        return {
+            kind: "FuncDecl",
+            identifier,
+            hasParens,
+            params,
+            body,
+            returnType,
+            throwsType,
+            docComment,
+            ...(visibility ? { visibility } : {}),
+        };
     }
-    parseVarDecl(isConst) {
-        const docComment = this.previous().docComment;
+    parseVarDecl(isConst, visibility, leadingDoc) {
+        const docComment = leadingDoc ?? this.previous().docComment;
         const keyword = isConst ? "const" : "let";
         const name = this.consume(TokenType.IDENT, `Expected identifier after '${keyword}'.`);
         let typeAnnotation;
@@ -277,7 +302,15 @@ export class Parser {
         this.consume(TokenType.EQUAL, `Expected '=' after variable name in '${keyword}' declaration.`);
         const initializer = this.parseExpression();
         this.consume(TokenType.SEMICOLON, "Expected ';' after variable declaration.");
-        return { kind: "VarDecl", docComment, isConst, name, typeAnnotation, initializer };
+        return {
+            kind: "VarDecl",
+            docComment,
+            isConst,
+            name,
+            typeAnnotation,
+            initializer,
+            ...(visibility ? { visibility } : {}),
+        };
     }
     matchPrimitiveTypeToken() {
         return this.match(TokenType.TYPE_BIGINT, TokenType.TYPE_INT, TokenType.TYPE_FLOAT, TokenType.TYPE_DOUBLE, TokenType.TYPE_COMPLEX, TokenType.TYPE_BOOLEAN, TokenType.TYPE_STRING, TokenType.TYPE_VOID);

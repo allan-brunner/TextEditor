@@ -66,6 +66,9 @@ export var TokenType;
     TokenType["WITHIN"] = "WITHIN";
     // Declaration & control-flow keywords
     TokenType["IMPORT"] = "IMPORT";
+    TokenType["PUBLIC"] = "PUBLIC";
+    TokenType["PROTECTED"] = "PROTECTED";
+    TokenType["PRIVATE"] = "PRIVATE";
     TokenType["CLASS"] = "CLASS";
     TokenType["INHERITS"] = "INHERITS";
     TokenType["FUNC"] = "FUNC";
@@ -126,6 +129,9 @@ export const KEYWORDS = new Map(Object.entries({
     within: TokenType.WITHIN,
     // Keywords
     import: TokenType.IMPORT,
+    public: TokenType.PUBLIC,
+    protected: TokenType.PROTECTED,
+    private: TokenType.PRIVATE,
     class: TokenType.CLASS,
     inherits: TokenType.INHERITS,
     func: TokenType.FUNC,

@@ -5,6 +5,9 @@ export class QedHighlighter extends Highlighter {
     super(doc);
     this.keywords = new Set([
       "import",
+      "public",
+      "private",
+      "protected",
       "class",
       "inherits",
       "func",
