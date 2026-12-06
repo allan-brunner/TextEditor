@@ -17,84 +17,85 @@ export var OpCode;
     OpCode[OpCode["FALSE"] = 4] = "FALSE";
     OpCode[OpCode["POP"] = 5] = "POP";
     OpCode[OpCode["DUP"] = 6] = "DUP";
+    OpCode[OpCode["DUP_N"] = 7] = "DUP_N";
     // Variabls and scopes
-    OpCode[OpCode["GET_LOCAL"] = 7] = "GET_LOCAL";
-    OpCode[OpCode["SET_LOCAL"] = 8] = "SET_LOCAL";
-    OpCode[OpCode["GET_GLOBAL"] = 9] = "GET_GLOBAL";
-    OpCode[OpCode["SET_GLOBAL"] = 10] = "SET_GLOBAL";
-    OpCode[OpCode["DEFINE_GLOBAL"] = 11] = "DEFINE_GLOBAL";
-    OpCode[OpCode["GET_UPVALUE"] = 12] = "GET_UPVALUE";
-    OpCode[OpCode["SET_UPVALUE"] = 13] = "SET_UPVALUE";
-    OpCode[OpCode["CLOSE_UPVALUE"] = 14] = "CLOSE_UPVALUE";
+    OpCode[OpCode["GET_LOCAL"] = 8] = "GET_LOCAL";
+    OpCode[OpCode["SET_LOCAL"] = 9] = "SET_LOCAL";
+    OpCode[OpCode["GET_GLOBAL"] = 10] = "GET_GLOBAL";
+    OpCode[OpCode["SET_GLOBAL"] = 11] = "SET_GLOBAL";
+    OpCode[OpCode["DEFINE_GLOBAL"] = 12] = "DEFINE_GLOBAL";
+    OpCode[OpCode["GET_UPVALUE"] = 13] = "GET_UPVALUE";
+    OpCode[OpCode["SET_UPVALUE"] = 14] = "SET_UPVALUE";
+    OpCode[OpCode["CLOSE_UPVALUE"] = 15] = "CLOSE_UPVALUE";
     // Arithmetic, linear algebra and bitwise
-    OpCode[OpCode["ADD"] = 15] = "ADD";
-    OpCode[OpCode["SUB"] = 16] = "SUB";
-    OpCode[OpCode["MUL"] = 17] = "MUL";
-    OpCode[OpCode["DIV"] = 18] = "DIV";
-    OpCode[OpCode["INT_DIV"] = 19] = "INT_DIV";
-    OpCode[OpCode["MOD"] = 20] = "MOD";
-    OpCode[OpCode["POW"] = 21] = "POW";
-    OpCode[OpCode["CROSS"] = 22] = "CROSS";
-    OpCode[OpCode["FACTORIAL"] = 23] = "FACTORIAL";
-    OpCode[OpCode["NEG"] = 24] = "NEG";
-    OpCode[OpCode["POS"] = 25] = "POS";
-    OpCode[OpCode["NOT"] = 26] = "NOT";
-    OpCode[OpCode["BIT_NOT"] = 27] = "BIT_NOT";
-    OpCode[OpCode["BIT_AND"] = 28] = "BIT_AND";
-    OpCode[OpCode["BIT_OR"] = 29] = "BIT_OR";
-    OpCode[OpCode["BIT_XOR"] = 30] = "BIT_XOR";
-    OpCode[OpCode["SHL"] = 31] = "SHL";
-    OpCode[OpCode["SHR"] = 32] = "SHR";
+    OpCode[OpCode["ADD"] = 16] = "ADD";
+    OpCode[OpCode["SUB"] = 17] = "SUB";
+    OpCode[OpCode["MUL"] = 18] = "MUL";
+    OpCode[OpCode["DIV"] = 19] = "DIV";
+    OpCode[OpCode["INT_DIV"] = 20] = "INT_DIV";
+    OpCode[OpCode["MOD"] = 21] = "MOD";
+    OpCode[OpCode["POW"] = 22] = "POW";
+    OpCode[OpCode["CROSS"] = 23] = "CROSS";
+    OpCode[OpCode["FACTORIAL"] = 24] = "FACTORIAL";
+    OpCode[OpCode["NEG"] = 25] = "NEG";
+    OpCode[OpCode["POS"] = 26] = "POS";
+    OpCode[OpCode["NOT"] = 27] = "NOT";
+    OpCode[OpCode["BIT_NOT"] = 28] = "BIT_NOT";
+    OpCode[OpCode["BIT_AND"] = 29] = "BIT_AND";
+    OpCode[OpCode["BIT_OR"] = 30] = "BIT_OR";
+    OpCode[OpCode["BIT_XOR"] = 31] = "BIT_XOR";
+    OpCode[OpCode["SHL"] = 32] = "SHL";
+    OpCode[OpCode["SHR"] = 33] = "SHR";
     // Comparisons and sets
-    OpCode[OpCode["EQ"] = 33] = "EQ";
-    OpCode[OpCode["NEQ"] = 34] = "NEQ";
-    OpCode[OpCode["APPROX_EQ"] = 35] = "APPROX_EQ";
-    OpCode[OpCode["APPROX_EQ_TOL"] = 36] = "APPROX_EQ_TOL";
-    OpCode[OpCode["LT"] = 37] = "LT";
-    OpCode[OpCode["LE"] = 38] = "LE";
-    OpCode[OpCode["GT"] = 39] = "GT";
-    OpCode[OpCode["GE"] = 40] = "GE";
-    OpCode[OpCode["IN"] = 41] = "IN";
-    OpCode[OpCode["UNION"] = 42] = "UNION";
-    OpCode[OpCode["INTER"] = 43] = "INTER";
-    OpCode[OpCode["SET_DIFF"] = 44] = "SET_DIFF";
+    OpCode[OpCode["EQ"] = 34] = "EQ";
+    OpCode[OpCode["NEQ"] = 35] = "NEQ";
+    OpCode[OpCode["APPROX_EQ"] = 36] = "APPROX_EQ";
+    OpCode[OpCode["APPROX_EQ_TOL"] = 37] = "APPROX_EQ_TOL";
+    OpCode[OpCode["LT"] = 38] = "LT";
+    OpCode[OpCode["LE"] = 39] = "LE";
+    OpCode[OpCode["GT"] = 40] = "GT";
+    OpCode[OpCode["GE"] = 41] = "GE";
+    OpCode[OpCode["IN"] = 42] = "IN";
+    OpCode[OpCode["UNION"] = 43] = "UNION";
+    OpCode[OpCode["INTER"] = 44] = "INTER";
+    OpCode[OpCode["SET_DIFF"] = 45] = "SET_DIFF";
     // Numeric coercion
-    OpCode[OpCode["CAST_NUM"] = 45] = "CAST_NUM";
+    OpCode[OpCode["CAST_NUM"] = 46] = "CAST_NUM";
     // Control flow
-    OpCode[OpCode["JUMP"] = 46] = "JUMP";
-    OpCode[OpCode["JUMP_IF_FALSE"] = 47] = "JUMP_IF_FALSE";
-    OpCode[OpCode["JUMP_IF_TRUE"] = 48] = "JUMP_IF_TRUE";
-    OpCode[OpCode["LOOP"] = 49] = "LOOP";
-    OpCode[OpCode["PUSH_HANDLER"] = 50] = "PUSH_HANDLER";
-    OpCode[OpCode["POP_HANDLER"] = 51] = "POP_HANDLER";
-    OpCode[OpCode["THROW"] = 52] = "THROW";
-    OpCode[OpCode["IS_INSTANCE"] = 53] = "IS_INSTANCE";
+    OpCode[OpCode["JUMP"] = 47] = "JUMP";
+    OpCode[OpCode["JUMP_IF_FALSE"] = 48] = "JUMP_IF_FALSE";
+    OpCode[OpCode["JUMP_IF_TRUE"] = 49] = "JUMP_IF_TRUE";
+    OpCode[OpCode["LOOP"] = 50] = "LOOP";
+    OpCode[OpCode["PUSH_HANDLER"] = 51] = "PUSH_HANDLER";
+    OpCode[OpCode["POP_HANDLER"] = 52] = "POP_HANDLER";
+    OpCode[OpCode["THROW"] = 53] = "THROW";
+    OpCode[OpCode["IS_INSTANCE"] = 54] = "IS_INSTANCE";
     // Collections, vectors and matrices
-    OpCode[OpCode["BUILD_LIST"] = 54] = "BUILD_LIST";
-    OpCode[OpCode["BUILD_RANGE"] = 55] = "BUILD_RANGE";
-    OpCode[OpCode["BUILD_SET"] = 56] = "BUILD_SET";
-    OpCode[OpCode["BUILD_MAP"] = 57] = "BUILD_MAP";
-    OpCode[OpCode["BUILD_VEC"] = 58] = "BUILD_VEC";
-    OpCode[OpCode["BUILD_MAT"] = 59] = "BUILD_MAT";
-    OpCode[OpCode["INDEX_GET"] = 60] = "INDEX_GET";
-    OpCode[OpCode["INDEX_SET"] = 61] = "INDEX_SET";
-    OpCode[OpCode["SLICE"] = 62] = "SLICE";
-    OpCode[OpCode["ITER_INIT"] = 63] = "ITER_INIT";
-    OpCode[OpCode["ITER_NEXT"] = 64] = "ITER_NEXT";
+    OpCode[OpCode["BUILD_LIST"] = 55] = "BUILD_LIST";
+    OpCode[OpCode["BUILD_RANGE"] = 56] = "BUILD_RANGE";
+    OpCode[OpCode["BUILD_SET"] = 57] = "BUILD_SET";
+    OpCode[OpCode["BUILD_MAP"] = 58] = "BUILD_MAP";
+    OpCode[OpCode["BUILD_VEC"] = 59] = "BUILD_VEC";
+    OpCode[OpCode["BUILD_MAT"] = 60] = "BUILD_MAT";
+    OpCode[OpCode["INDEX_GET"] = 61] = "INDEX_GET";
+    OpCode[OpCode["INDEX_SET"] = 62] = "INDEX_SET";
+    OpCode[OpCode["SLICE"] = 63] = "SLICE";
+    OpCode[OpCode["ITER_INIT"] = 64] = "ITER_INIT";
+    OpCode[OpCode["ITER_NEXT"] = 65] = "ITER_NEXT";
     // Functions and classes
-    OpCode[OpCode["CLOSURE"] = 65] = "CLOSURE";
-    OpCode[OpCode["CALL"] = 66] = "CALL";
-    OpCode[OpCode["RETURN"] = 67] = "RETURN";
-    OpCode[OpCode["CLASS"] = 68] = "CLASS";
-    OpCode[OpCode["INHERIT"] = 69] = "INHERIT";
-    OpCode[OpCode["METHOD"] = 70] = "METHOD";
-    OpCode[OpCode["FIELD_INIT"] = 71] = "FIELD_INIT";
-    OpCode[OpCode["GET_PROP"] = 72] = "GET_PROP";
-    OpCode[OpCode["SET_PROP"] = 73] = "SET_PROP";
-    OpCode[OpCode["GET_SUPER"] = 74] = "GET_SUPER";
-    OpCode[OpCode["CONSTRUCT"] = 75] = "CONSTRUCT";
-    OpCode[OpCode["INVOKE"] = 76] = "INVOKE";
-    OpCode[OpCode["IMPORT_BUILTIN"] = 77] = "IMPORT_BUILTIN";
+    OpCode[OpCode["CLOSURE"] = 66] = "CLOSURE";
+    OpCode[OpCode["CALL"] = 67] = "CALL";
+    OpCode[OpCode["RETURN"] = 68] = "RETURN";
+    OpCode[OpCode["CLASS"] = 69] = "CLASS";
+    OpCode[OpCode["INHERIT"] = 70] = "INHERIT";
+    OpCode[OpCode["METHOD"] = 71] = "METHOD";
+    OpCode[OpCode["FIELD_INIT"] = 72] = "FIELD_INIT";
+    OpCode[OpCode["GET_PROP"] = 73] = "GET_PROP";
+    OpCode[OpCode["SET_PROP"] = 74] = "SET_PROP";
+    OpCode[OpCode["GET_SUPER"] = 75] = "GET_SUPER";
+    OpCode[OpCode["CONSTRUCT"] = 76] = "CONSTRUCT";
+    OpCode[OpCode["INVOKE"] = 77] = "INVOKE";
+    OpCode[OpCode["IMPORT_BUILTIN"] = 78] = "IMPORT_BUILTIN";
 })(OpCode || (OpCode = {}));
 export const OPCODE_INFO = {
     [OpCode.CONST]: { name: "CONST", operands: "const16" },
@@ -104,6 +105,7 @@ export const OPCODE_INFO = {
     [OpCode.FALSE]: { name: "FALSE", operands: "none" },
     [OpCode.POP]: { name: "POP", operands: "none" },
     [OpCode.DUP]: { name: "DUP", operands: "none" },
+    [OpCode.DUP_N]: { name: "DUP_N", operands: "none" },
     [OpCode.GET_LOCAL]: { name: "GET_LOCAL", operands: "u16" },
     [OpCode.SET_LOCAL]: { name: "SET_LOCAL", operands: "u16" },
     [OpCode.GET_GLOBAL]: { name: "GET_GLOBAL", operands: "const16" },

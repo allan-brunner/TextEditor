@@ -24,6 +24,7 @@ export var TokenType;
     TokenType["SLASH"] = "SLASH";
     TokenType["PERCENT"] = "PERCENT";
     TokenType["BANG"] = "BANG";
+    TokenType["NOT"] = "NOT";
     TokenType["BACKSLASH"] = "BACKSLASH";
     // Bitwise operators
     TokenType["AMP"] = "AMP";
@@ -43,6 +44,19 @@ export var TokenType;
     TokenType["GREATER_EQUAL"] = "GREATER_EQUAL";
     TokenType["AMP_AMP"] = "AMP_AMP";
     TokenType["PIPE_PIPE"] = "PIPE_PIPE";
+    // Compound assignation operators
+    TokenType["PLUS_EQUAL"] = "PLUS_EQUAL";
+    TokenType["MINUS_EQUAL"] = "MINUS_EQUAL";
+    TokenType["STAR_EQUAL"] = "STAR_EQUAL";
+    TokenType["STAR_STAR_EQUAL"] = "STAR_STAR_EQUAL";
+    TokenType["SLASH_EQUAL"] = "SLASH_EQUAL";
+    TokenType["PERCENT_EQUAL"] = "PERCENT_EQUAL";
+    TokenType["AMP_EQUAL"] = "AMP_EQUAL";
+    TokenType["PIPE_EQUAL"] = "PIPE_EQUAL";
+    TokenType["CARET_EQUAL"] = "CARET_EQUAL";
+    // Update operators
+    TokenType["PLUS_PLUS"] = "PLUS_PLUS";
+    TokenType["MINUS_MINUS"] = "MINUS_MINUS";
     // Word operators
     TokenType["DIV"] = "DIV";
     TokenType["CROSS"] = "CROSS";

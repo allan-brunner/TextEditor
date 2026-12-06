@@ -73,41 +73,63 @@ function scan(state) {
             return tailCall(() => scan(emit(state, TokenType.COLON, ":")));
         case "?":
             return tailCall(() => scan(emit(state, TokenType.QUESTION, "?")));
-        case "+":
-            return tailCall(() => scan(emit(state, TokenType.PLUS, "+")));
-        case "%":
-            return tailCall(() => scan(emit(state, TokenType.PERCENT, "%")));
+        case "¬":
+            return tailCall(() => scan(emit(state, TokenType.NOT, "¬")));
         case "\\":
             return tailCall(() => scan(emit(state, TokenType.BACKSLASH, "\\")));
-        case "^":
-            return tailCall(() => scan(emit(state, TokenType.CARET, "^")));
         case "±":
             return tailCall(() => scan(emit(state, TokenType.WITHIN, "±")));
         // Multi-characters
+        case "+":
+            return tailCall(() => nextCh === "="
+                ? scan(emit(state, TokenType.PLUS_EQUAL, "+="))
+                : nextCh === "+"
+                    ? scan(emit(state, TokenType.PLUS_PLUS, "++"))
+                    : scan(emit(state, TokenType.PLUS, "+")));
         case "-":
-            return tailCall(() => nextCh === ">"
-                ? scan(emit(state, TokenType.THIN_ARROW, "->"))
-                : scan(emit(state, TokenType.MINUS, "-")));
+            return tailCall(() => nextCh === "="
+                ? scan(emit(state, TokenType.MINUS_EQUAL, "-="))
+                : nextCh === "-"
+                    ? scan(emit(state, TokenType.MINUS_MINUS, "--"))
+                    : nextCh === ">"
+                        ? scan(emit(state, TokenType.THIN_ARROW, "->"))
+                        : scan(emit(state, TokenType.MINUS, "-")));
         case "*":
-            return tailCall(() => nextCh === "*"
-                ? scan(emit(state, TokenType.STAR_STAR, "**"))
-                : scan(emit(state, TokenType.STAR, "*")));
+            return tailCall(() => nextCh === "="
+                ? scan(emit(state, TokenType.STAR_EQUAL, "*="))
+                : nextCh === "*"
+                    ? thirdCh === "="
+                        ? scan(emit(state, TokenType.STAR_STAR_EQUAL, "**="))
+                        : scan(emit(state, TokenType.STAR_STAR, "**"))
+                    : scan(emit(state, TokenType.STAR, "*")));
         case "!":
             return tailCall(() => nextCh === "="
                 ? scan(emit(state, TokenType.BANG_EQUAL, "!="))
                 : scan(emit(state, TokenType.BANG, "!")));
+        case "%":
+            return tailCall(() => nextCh === "="
+                ? scan(emit(state, TokenType.PERCENT_EQUAL, "%="))
+                : scan(emit(state, TokenType.PERCENT, "%")));
         case "&":
             return tailCall(() => nextCh === "&"
                 ? scan(emit(state, TokenType.AMP_AMP, "&&"))
-                : scan(emit(state, TokenType.AMP, "&")));
+                : nextCh === "="
+                    ? scan(emit(state, TokenType.AMP_EQUAL, "&="))
+                    : scan(emit(state, TokenType.AMP, "&")));
         case "|":
             return tailCall(() => nextCh === "|"
                 ? scan(emit(state, TokenType.PIPE_PIPE, "||"))
-                : scan(emit(state, TokenType.PIPE, "|")));
+                : nextCh === "="
+                    ? scan(emit(state, TokenType.PIPE_EQUAL, "|="))
+                    : scan(emit(state, TokenType.PIPE, "|")));
         case "~":
             return tailCall(() => nextCh === "="
                 ? scan(emit(state, TokenType.TILDE_EQUAL, "~="))
                 : scan(emit(state, TokenType.TILDE, "~")));
+        case "^":
+            return tailCall(() => nextCh === "="
+                ? scan(emit(state, TokenType.CARET_EQUAL, "^="))
+                : scan(emit(state, TokenType.CARET, "^")));
         case "=":
             if (nextCh === "=") {
                 return tailCall(() => scan(emit(state, TokenType.EQUAL_EQUAL, "==")));
@@ -129,6 +151,9 @@ function scan(state) {
             }
             if (nextCh === "*") {
                 return tailCall(() => scan(skipBlockComment(state)));
+            }
+            if (nextCh === "=") {
+                return tailCall(() => scan(emit(state, TokenType.SLASH_EQUAL, "/=")));
             }
             return tailCall(() => scan(emit(state, TokenType.SLASH, "/")));
         case "\"":

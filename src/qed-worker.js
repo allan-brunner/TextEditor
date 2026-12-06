@@ -5,7 +5,7 @@ import { Compiler } from "./qed/compiler/compiler.js";
 import { VM, RuntimeError } from "./qed/vm/vm.js";
 
 self.onmessage = (e) => {
-  const { entryFile, files, maxSteps = 50_000_000 } = e.data;
+  const { entryFile, files, maxSteps = 500_000_000 } = e.data;
   const source = files[entryFile] ?? "";
 
   const moduleLoader = (importPath) => {
