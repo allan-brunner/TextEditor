@@ -387,9 +387,9 @@ println("");
     id: "07_linear_algebra.qed",
     badge: "07",
     title: "Linear Algebra",
-    subtitle: "Vector, Matrix, dot/cross, det/inv & solving Ax = b",
+    subtitle: "Vector, Matrix, dot/cross, det/inv & solve(A, b)",
     content: `// ============================================================
-// 07. First-Class Vectors & Matrices
+// 07. First-Class Vectors, Matrices & Linear Systems
 // ============================================================
 
 import "io";
@@ -422,10 +422,18 @@ println("A²    = " + (A ** 2));
 println("A^-1  = " + A.inv);
 println("A * A^-1 ~= I₂ -> " + (A * A.inv ~= identity(2)));
 
-// 3. Solving a linear system A * x = b
+// 3. Solving linear systems A * x = b for any shape m x n via \`solve\`
+//    - Square (m == n): exact LU with partial pivoting
+//    - Overdetermined (m > n): least-squares fit via Householder QR
+//    - Underdetermined (m < n): minimum-norm solution
 let b = <1.0, 2.0>;
-let x = A.inv * b;
-println("solution x = " + x + ", verified? " + ((A * x) ~= b));
+let x = solve(A, b);
+println("square solve x       = " + x + ", verified? " + ((A * x) ~= b));
+
+let fitLine = solve(<1.0, 0.0; 1.0, 1.0; 1.0, 2.0>, <1.0, 2.0, 4.0>);
+let minNorm = solve(<1.0, 1.0, 0.0; 1.0, -1.0, 1.0>, <4.0, 3.0>);
+println("line fit [c0, c1]    = " + fitLine);
+println("min-norm (2x3)       = " + minNorm);
 
 // 4. Indexing, row iteration, elementwise mapping & constructors
 println("A[0, 1] = " + A[0, 1] + ", row 0 = " + A[0]);
@@ -594,28 +602,28 @@ class SingularError inherits MathError {
   }
 }
 
-/// Solves A * x = b, throwing SingularError (a MathError) if det(A) ≈ 0.
-func solve(A: Matrix, b: Vector): Vector throws MathError {
+/// Solves a square system A * x = b, throwing SingularError if det(A) ≈ 0.
+func solveSquare(A: Matrix, b: Vector): Vector throws MathError {
   if A.det ~= 0 within 1e-12 {
     throw SingularError("Matrix is singular (det = 0)");
   }
-  return A.inv * b;
+  return solve(A, b);
 }
 
 /// Composing throwing functions needs no noisy \`try\` or \`?\` inside formulas.
-func leastSquares(A: Matrix, b: Vector): Vector throws MathError =>
-  solve(A.T * A, A.T * b);
+func normalEquations(A: Matrix, b: Vector): Vector throws MathError =>
+  solveSquare(A.T * A, A.T * b);
 
 // 2. Top-level scripts may call throwing functions directly
 const okA = <4.0, 7.0; 2.0, 6.0>;
 const rhs = <1.0, 2.0>;
-println("solve = " + solve(okA, rhs));
+println("solveSquare = " + solveSquare(okA, rhs));
 
 // 3. Expression-oriented \`try / catch / finally\`
 //    Put more specific subclasses before their parent types.
 const singular = <1.0, 2.0; 2.0, 4.0>;
 let solution = try {
-  leastSquares(singular, rhs)
+  normalEquations(singular, rhs)
 } catch {
   e: SingularError => {
     println("Caught SingularError: " + e.message);
@@ -630,13 +638,14 @@ let solution = try {
 };
 println("recovered vector = " + solution);
 
-// 4. Built-in runtime traps are catchable typed errors too
+// 4. Built-in stdlib errors & VM traps are catchable typed errors too
+let safeSolve = try { solve(singular, rhs) } catch { _: MathError => zeroVec(2) };
 let safeDiv = try { 1 / 0 } catch { _: MathError => 0.0 };
 let safeIdx = try { [10, 20][5] } catch { _: BoundsError => -1 };
 let safeNum = try { "42x".toInt } catch { e: ValueError => { println("Parse: " + e.message); 0 } };
 let missing: Int? = None;
 let safeOpt = try { missing.unwrap() } catch { _: ValueError => -1 };
-println("traps recovered -> " + safeDiv + ", " + safeIdx + ", " + safeNum + ", " + safeOpt);
+println("traps recovered -> " + safeSolve + ", " + safeDiv + ", " + safeIdx + ", " + safeNum + ", " + safeOpt);
 
 // 5. Reading workspace files safely with \`fileExists\` / \`readLines\` / \`readFile\`
 let lines: List<String> = if fileExists("data.txt") {
@@ -647,17 +656,17 @@ let lines: List<String> = if fileExists("data.txt") {
 println("file check -> " + lines[0]);
 
 // TRY IT:
-// 1. Remove \`throws MathError\` from \`leastSquares\` to see QED catch the unhandled error.
+// 1. Remove \`throws MathError\` from \`normalEquations\` to see QED catch the unhandled error.
 // 2. Swap the \`MathError\` arm above \`SingularError\` to see unreachable-arm detection.
 `,
   },
   {
     id: "10_calculus_and_plotting.qed",
     badge: "10",
-    title: "Calculus & Plotting",
-    subtitle: "deriv, integrate, findZero, grad, hessian & plot",
+    title: "Calculus, Solvers & Plotting",
+    subtitle: "deriv, integrate, solveSystem, leastSquares & plot",
     content: `// ============================================================
-// 10. Numerical Calculus & Live Plotting
+// 10. Numerical Calculus, Nonlinear Solvers & Live Plotting
 // Run this lesson and check both the Console and Plot panels!
 // ============================================================
 
@@ -684,7 +693,7 @@ let ftc = integrate(f1, -1.0, 2.0);
 println("∫ f(x) dx  [-2, 2] = " + area + " (exact: 4)");
 println("∫ f'(x) dx [-1, 2] = " + ftc + " (f(2)-f(-1) = " + (f(2.0) - f(-1.0)) + ")");
 
-// 3. Root-finding (\`findZero\` via Brent's method, \`newton\`) & optimization
+// 3. 1D root-finding (\`findZero\` via Brent's method, \`newton\`) & optimization
 let r1 = findZero(f, -2.5, -1.0);
 let r2 = findZero(f, 0.0, 1.0);
 let r3 = newton(f, 2.0);
@@ -700,7 +709,24 @@ println("∇g(1, 2) = " + g);
 println("Jacobian = " + J);
 println("Hessian  = " + H);
 
-// 5. Visualizing curves & discovered points in the IDE plot panel
+// 5. Multivariable nonlinear solvers for F: R^n -> R^m
+//    a) Square root system: x² + y² = 5 and x·y = 2 -> <2, 1>
+let inter = solveSystem(v => <v[0]**2 + v[1]**2 - 5, v[0] * v[1] - 2>, <2.5, 0.5>);
+println("circle ∩ hyperbola = " + inter);
+
+//    b) Preimage F(x) = target: solve <x + y, x² - y> = <3, 3> -> <2, 1>
+let pre = solveSystem(v => <v[0] + v[1], v[0]**2 - v[1]>, <3.0, 3.0>, <1.0, 1.0>);
+println("preimage solution  = " + pre);
+
+//    c) Overdetermined nonlinear curve fit (R² -> R⁴): y ≈ a * x^b
+let fit = leastSquares(
+  p => <p[0] * 1**p[1], p[0] * 2**p[1], p[0] * 3**p[1], p[0] * 4**p[1]>,
+  <2.0, 8.0, 18.0, 32.0>,
+  <1.0, 1.5>
+);
+println("fitted y = a·x^b   -> a = " + fit[0] + ", b = " + fit[1]);
+
+// 6. Visualizing curves & discovered points in the IDE plot panel
 clearPlot();
 plot(f, -2.2, 2.2);
 plot(f1, -2.2, 2.2);

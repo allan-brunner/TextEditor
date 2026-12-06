@@ -1,23 +1,42 @@
 import { Types, isNumeric, optionalOf, isOrdered } from "./types.js";
-const fn = (params, returnType) => ({
+const MathErrorType = { kind: "Class", name: "MathError" };
+const ValueErrorType = { kind: "Class", name: "ValueError" };
+const fn = (params, returnType, throwsType) => ({
     kind: "Function",
     params,
     returnType,
     hasParens: true,
+    ...(throwsType ? { throwsType } : {}),
 });
 const constSym = (type, doc) => ({
     type,
     isConst: true,
     ...(doc ? { doc } : {}),
 });
+const overloadedSym = (runtimeName, sigs) => {
+    const first = sigs[0];
+    return {
+        type: fn(first.params, first.returnType, first.throwsType),
+        isConst: true,
+        doc: first.doc,
+        overloads: sigs.map((s) => ({
+            params: s.params,
+            returnType: s.returnType,
+            throwsType: s.throwsType,
+            hasParens: true,
+            mangledName: runtimeName,
+            doc: s.doc,
+        })),
+    };
+};
 function defineModule(entries) {
     return new Map(Object.entries(entries));
 }
 export const BUILTIN_MODULE_DOCS = new Map([
-    ["io", "Standard console input and output (`print`, `println`, `input`)."],
+    ["io", "Standard console I/O and file reading (`print`, `println`, `input`, `readFile`, `readLines`, `fileExists`)."],
     ["math", "Mathematical constants (`π`, `e`, `τ`) and real/integer functions."],
-    ["linalg", "Linear algebra constructors (`identity`, `zeros`, `ones`, `zeroVec`)."],
-    ["analysis", "Numerical calculus & root finding (`deriv`, `nthDeriv`, `diff`, `integrate`, `findZero`, `newton`, `grad`, `jacobian`, `hessian`)."],
+    ["linalg", "Linear algebra constructors and solvers (`identity`, `zeros`, `ones`, `zeroVec`, `solve`)."],
+    ["analysis", "Numerical calculus, root finding & system solvers (`deriv`, `nthDeriv`, `diff`, `integrate`, `findZero`, `newton`, `grad`, `jacobian`, `hessian`, `solveSystem`, `leastSquares`)."],
     ["plot", "2D function curves, complex curves, and scatter plots rendered in the IDE (`plot`, `plotFunc`, `plotComplex`, `scatter`, `plotLine`, `clearPlot`)."],
 ]);
 export const BUILTIN_TYPE_DOCS = new Map([
@@ -80,26 +99,55 @@ export const BUILTIN_MODULES = new Map([
             zeros: constSym(fn([Types.Int, Types.Int], { kind: "Matrix", element: Types.Double }), "Creates a `rows × cols` matrix filled with `0.0`."),
             ones: constSym(fn([Types.Int, Types.Int], { kind: "Matrix", element: Types.Double }), "Creates a `rows × cols` matrix filled with `1.0`."),
             zeroVec: constSym(fn([Types.Int], { kind: "Vector", element: Types.Double }), "Creates a zero vector of length `n`."),
+            solve: constSym(fn([{ kind: "Matrix", element: Types.Double }, { kind: "Vector", element: Types.Double }], { kind: "Vector", element: Types.Double }, MathErrorType), "Solves the linear system `A * x = b` (exact LU for square, QR least-squares for overdetermined, minimum-norm for underdetermined; throws `MathError` if singular or rank-deficient)."),
         }),
     ],
     [
         "analysis",
         (() => {
-            const rToR = fn([Types.Double], Types.Double);
+            const rToRThrowing = fn([Types.Double], Types.Double, MathErrorType);
             const vecD = { kind: "Vector", element: Types.Double };
             const matD = { kind: "Matrix", element: Types.Double };
-            const vecToR = fn([vecD], Types.Double);
-            const vecToVec = fn([vecD], vecD);
+            const vecToRThrowing = fn([vecD], Types.Double, MathErrorType);
+            const vecToVecThrowing = fn([vecD], vecD, MathErrorType);
             return defineModule({
-                deriv: constSym(fn([rToR], rToR), "Returns the derivative function `f'` as a `(Double) -> Double`."),
-                nthDeriv: constSym(fn([rToR, Types.Int], rToR), "Returns the `n`-th derivative function `f^(n)` as a `(Double) -> Double` (`n >= 0`)."),
-                diff: constSym(fn([rToR, Types.Double], Types.Double), "Evaluates the first derivative `f'(x)` at a single point `x`."),
-                integrate: constSym(fn([rToR, Types.Double, Types.Double], Types.Double), "Computes the definite integral `∫_a^b f(x) dx` using adaptive Simpson's rule."),
-                findZero: constSym(fn([rToR, Types.Double, Types.Double], Types.Double), "Finds a root `f(x) = 0` on `[a, b]` using Brent's method (requires a sign change; throws `MathError` otherwise)."),
-                newton: constSym(fn([rToR, Types.Double], Types.Double), "Finds a root `f(x) = 0` near initial guess `x0` using Newton-Raphson (throws `MathError` if non-convergent)."),
-                grad: constSym(fn([vecToR, vecD], vecD), "Computes the gradient vector `∇f(x)` of a scalar field `f: Vector<Double> -> Double`."),
-                jacobian: constSym(fn([vecToVec, vecD], matD), "Computes the Jacobian matrix `J_f(x)` of a vector field `f: Vector<Double> -> Vector<Double>`."),
-                hessian: constSym(fn([vecToR, vecD], matD), "Computes the Hessian matrix `H_f(x)` of second partial derivatives for `f: Vector<Double> -> Double`."),
+                deriv: constSym(fn([rToRThrowing], rToRThrowing), "Returns the derivative function `f'` as a `(Double) -> Double throws MathError`."),
+                nthDeriv: constSym(fn([rToRThrowing, Types.Int], rToRThrowing, MathErrorType), "Returns the `n`-th derivative function `f^(n)` (`n >= 0`; throws `MathError` if `n < 0`)."),
+                diff: constSym(fn([rToRThrowing, Types.Double], Types.Double, MathErrorType), "Evaluates the first derivative `f'(x)` at a single point `x` (throws `MathError` if non-finite)."),
+                integrate: constSym(fn([rToRThrowing, Types.Double, Types.Double], Types.Double, MathErrorType), "Computes the definite integral `∫_a^b f(x) dx` using adaptive Simpson's rule (throws `MathError` if non-finite)."),
+                findZero: constSym(fn([rToRThrowing, Types.Double, Types.Double], Types.Double, MathErrorType), "Finds a root `f(x) = 0` on `[a, b]` using Brent's method (requires a sign change; throws `MathError` otherwise)."),
+                newton: constSym(fn([rToRThrowing, Types.Double], Types.Double, MathErrorType), "Finds a root `f(x) = 0` near initial guess `x0` using Newton-Raphson (throws `MathError` if non-convergent)."),
+                grad: constSym(fn([vecToRThrowing, vecD], vecD, MathErrorType), "Computes the gradient vector `∇f(x)` of a scalar field `f: Vector<Double> -> Double`."),
+                jacobian: constSym(fn([vecToVecThrowing, vecD], matD, MathErrorType), "Computes the Jacobian matrix `J_f(x)` of a vector field `f: Vector<Double> -> Vector<Double>` (throws `MathError` on empty vectors)."),
+                hessian: constSym(fn([vecToRThrowing, vecD], matD, MathErrorType), "Computes the Hessian matrix `H_f(x)` of second partial derivatives for `f: Vector<Double> -> Double` (throws `MathError` on empty vector)."),
+                solveSystem: overloadedSym("solveSystem", [
+                    {
+                        params: [vecToVecThrowing, vecD],
+                        returnType: vecD,
+                        throwsType: MathErrorType,
+                        doc: "Solves `F(x) = 0` for `F: R^n -> R^m` starting from `x0` using damped Levenberg-Marquardt (throws `MathError` if no root is found).",
+                    },
+                    {
+                        params: [vecToVecThrowing, vecD, vecD],
+                        returnType: vecD,
+                        throwsType: MathErrorType,
+                        doc: "Solves `F(x) = target` for `F: R^n -> R^m` starting from `x0` using damped Levenberg-Marquardt (throws `MathError` if no root is found).",
+                    },
+                ]),
+                leastSquares: overloadedSym("leastSquares", [
+                    {
+                        params: [vecToVecThrowing, vecD],
+                        returnType: vecD,
+                        throwsType: MathErrorType,
+                        doc: "Minimizes `0.5 * ||F(x)||^2` for `F: R^n -> R^m` starting from `x0` using Levenberg-Marquardt (ideal for overdetermined nonlinear fits).",
+                    },
+                    {
+                        params: [vecToVecThrowing, vecD, vecD],
+                        returnType: vecD,
+                        throwsType: MathErrorType,
+                        doc: "Minimizes `0.5 * ||F(x) - target||^2` for `F: R^n -> R^m` starting from `x0` using Levenberg-Marquardt.",
+                    },
+                ]),
             });
         })(),
     ],
@@ -109,22 +157,22 @@ export const BUILTIN_MODULES = new Map([
             print: constSym(fn([Types.Any], Types.Void), "Writes any value to stdout without a trailing newline."),
             println: constSym(fn([Types.Any], Types.Void), "Writes any value to stdout followed by a newline."),
             input: constSym(fn([], Types.String), "Reads a line of text from standard input."),
-            readFile: constSym(fn([Types.String], Types.String), "Reads the full UTF-8 text content of a file (with `\\r\\n` normalized to `\\n`)."),
-            readLines: constSym(fn([Types.String], { kind: "List", element: Types.String }), "Reads a file and returns its lines as a `List<String>` (stripping a single trailing newline)."),
+            readFile: constSym(fn([Types.String], Types.String, ValueErrorType), "Reads the full UTF-8 text content of a file (with `\\r\\n` normalized to `\\n`; throws `ValueError` if unreadable)."),
+            readLines: constSym(fn([Types.String], { kind: "List", element: Types.String }, ValueErrorType), "Reads a file and returns its lines as a `List<String>` (throws `ValueError` if unreadable)."),
             fileExists: constSym(fn([Types.String], Types.Boolean), "Returns `true` if a readable file exists at `path`."),
         }),
     ],
     [
         "plot",
         (() => {
-            const rToR = fn([Types.Double], Types.Double);
-            const rToC = fn([Types.Double], Types.Complex);
+            const rToRThrowing = fn([Types.Double], Types.Double, MathErrorType);
+            const rToCThrowing = fn([Types.Double], Types.Complex, MathErrorType);
             return defineModule({
-                plot: constSym(fn([rToR, Types.Double, Types.Double], Types.Void), "Plots a real function `f(x)` over `[xMin, xMax]`."),
-                plotFunc: constSym(fn([rToR], Types.Void), "Plots a real function `f(x)` over the default domain `[-10, 10]`."),
-                plotComplex: constSym(fn([rToC, Types.Double, Types.Double], Types.Void), "Plots a complex-valued curve `f(t)` in the complex plane `(Re, Im)` for `t` in `[tMin, tMax]`."),
-                scatter: constSym(fn([Types.Any, Types.Any], Types.Void), "Plots `(xs[i], ys[i])` points from any numeric `List` or `Vector`."),
-                plotLine: constSym(fn([Types.Any, Types.Any], Types.Void), "Plots a connected polyline through `(xs[i], ys[i])` from any numeric `List` or `Vector`."),
+                plot: constSym(fn([rToRThrowing, Types.Double, Types.Double], Types.Void, MathErrorType), "Plots a real function `f(x)` over `[xMin, xMax]` (throws `MathError` if `xMin >= xMax`)."),
+                plotFunc: constSym(fn([rToRThrowing], Types.Void), "Plots a real function `f(x)` over the default domain `[-10, 10]`."),
+                plotComplex: constSym(fn([rToCThrowing, Types.Double, Types.Double], Types.Void, MathErrorType), "Plots a complex-valued curve `f(t)` in the complex plane `(Re, Im)` for `t` in `[tMin, tMax]` (throws `MathError` if `tMin >= tMax`)."),
+                scatter: constSym(fn([Types.Any, Types.Any], Types.Void, ValueErrorType), "Plots `(xs[i], ys[i])` points from any numeric `List` or `Vector` (throws `ValueError` if lengths differ)."),
+                plotLine: constSym(fn([Types.Any, Types.Any], Types.Void, ValueErrorType), "Plots a connected polyline through `(xs[i], ys[i])` from any numeric `List` or `Vector` (throws `ValueError` if lengths differ)."),
                 clearPlot: constSym(fn([], Types.Void), "Clears all currently plotted series."),
             });
         })(),
@@ -133,7 +181,7 @@ export const BUILTIN_MODULES = new Map([
 export function getBuiltinMembers(objType) {
     const members = [];
     if (objType.kind === "Optional") {
-        members.push({ name: "isNone", type: Types.Boolean, doc: "True if this optional holds `None`." }, { name: "isSome", type: Types.Boolean, doc: "True if this optional holds a value." }, { name: "unwrap", type: fn([], objType.inner), doc: "Returns the inner value, or throws a runtime error if `None`." }, { name: "unwrapOr", type: fn([objType.inner], objType.inner), doc: "Returns the inner value, or the provided fallback if `None`." });
+        members.push({ name: "isNone", type: Types.Boolean, doc: "True if this optional holds `None`." }, { name: "isSome", type: Types.Boolean, doc: "True if this optional holds a value." }, { name: "unwrap", type: fn([], objType.inner, ValueErrorType), doc: "Returns the inner value, or throws `ValueError` if `None`." }, { name: "unwrapOr", type: fn([objType.inner], objType.inner), doc: "Returns the inner value, or the provided fallback if `None`." });
     }
     else if (isNumeric(objType)) {
         const isComplex = objType.kind === "Primitive" && objType.name === "Complex";
@@ -152,7 +200,7 @@ export function getBuiltinMembers(objType) {
     else if (objType.kind === "Vector") {
         const isComplex = objType.element.kind === "Primitive" && objType.element.name === "Complex";
         const vecTarget = { kind: "Vector", element: isComplex ? Types.Complex : Types.Double };
-        members.push({ name: "length", type: Types.Int, doc: "Number of components in the vector." }, { name: "norm", type: Types.Double, doc: "Euclidean (L2) norm `‖v‖`." }, { name: "sum", type: objType.element, doc: "Sum of all vector components." }, { name: "unit", type: vecTarget, doc: "Normalized unit vector `v / ‖v‖`." }, { name: "dot", type: fn([vecTarget], isComplex ? Types.Complex : Types.Double), doc: "Dot product with another vector of equal length." }, { name: "map", type: fn([fn([objType.element], Types.Double)], { kind: "Vector", element: Types.Double }), doc: "Returns a new vector by applying numeric `fn` to each element." }, { name: "filter", type: fn([fn([objType.element], Types.Boolean)], objType), doc: "Returns a new vector containing elements where `pred(x)` is `true`." }, { name: "reduce", type: fn([Types.Any, fn([Types.Any, objType.element], Types.Any)], Types.Any), doc: "Folds vector elements from left to right starting at `initial`." }, { name: "any", type: fn([fn([objType.element], Types.Boolean)], Types.Boolean), doc: "Returns `true` if any element satisfies `pred`." }, { name: "all", type: fn([fn([objType.element], Types.Boolean)], Types.Boolean), doc: "Returns `true` if every element satisfies `pred`." }, { name: "forEach", type: fn([fn([objType.element], Types.Void)], Types.Void), doc: "Invokes `fn` on each element in order." }, { name: "appending", type: fn([objType.element], objType), doc: "Returns a new vector with the element appended (works on `const` vectors)." });
+        members.push({ name: "length", type: Types.Int, doc: "Number of components in the vector." }, { name: "norm", type: Types.Double, doc: "Euclidean (L2) norm `‖v‖`." }, { name: "sum", type: objType.element, doc: "Sum of all vector components." }, { name: "unit", type: vecTarget, doc: "Normalized unit vector `v / ‖v‖`." }, { name: "dot", type: fn([vecTarget], isComplex ? Types.Complex : Types.Double, MathErrorType), doc: "Dot product with another vector of equal length (throws `MathError` on dimension mismatch)." }, { name: "map", type: fn([fn([objType.element], Types.Double)], { kind: "Vector", element: Types.Double }), doc: "Returns a new vector by applying numeric `fn` to each element." }, { name: "filter", type: fn([fn([objType.element], Types.Boolean)], objType), doc: "Returns a new vector containing elements where `pred(x)` is `true`." }, { name: "reduce", type: fn([Types.Any, fn([Types.Any, objType.element], Types.Any)], Types.Any), doc: "Folds vector elements from left to right starting at `initial`." }, { name: "any", type: fn([fn([objType.element], Types.Boolean)], Types.Boolean), doc: "Returns `true` if any element satisfies `pred`." }, { name: "all", type: fn([fn([objType.element], Types.Boolean)], Types.Boolean), doc: "Returns `true` if every element satisfies `pred`." }, { name: "forEach", type: fn([fn([objType.element], Types.Void)], Types.Void), doc: "Invokes `fn` on each element in order." }, { name: "appending", type: fn([objType.element], objType), doc: "Returns a new vector with the element appended (works on `const` vectors)." });
     }
     else if (objType.kind === "Matrix") {
         const isComplex = objType.element.kind === "Primitive" && objType.element.name === "Complex";

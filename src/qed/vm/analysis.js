@@ -1,5 +1,6 @@
 import { RuntimeError, asIndex, asNumber, isNumVal } from "./ops.js";
 import { V } from "./value.js";
+import { solveNonlinearLM } from "./solver.js";
 const EPS = Number.EPSILON;
 const derivMeta = new WeakMap();
 const native = (name, fn) => ({
@@ -366,4 +367,23 @@ export function loadAnalysisModule(globals, invoke) {
         }
         return { kind: "Matrix", rows: n, cols: n, data };
     }));
+    const makeSystemSolver = (mode) => native(mode === "root" ? "solveSystem" : "leastSquares", (args, callLoc) => {
+        const f = makeVecFieldEval(invoke, args[0], callLoc);
+        const hasTarget = args.length === 3;
+        const target = hasTarget ? vecArg(args[1], callLoc) : undefined;
+        const x0 = vecArg(hasTarget ? args[2] : args[1], callLoc);
+        const evalResidual = (coords) => {
+            const y = f(coords);
+            if (!target)
+                return y;
+            if (y.length !== target.length) {
+                throw new RuntimeError(`Target vector length (${target.length}) does not match function output length (${y.length}).`, callLoc, "MathError");
+            }
+            return y.map((yi, i) => yi - target[i]);
+        };
+        const sol = solveNonlinearLM(evalResidual, x0, { mode }, callLoc);
+        return toVecVal(sol);
+    });
+    globals.set("solveSystem", makeSystemSolver("root"));
+    globals.set("leastSquares", makeSystemSolver("leastSquares"));
 }
