@@ -11,7 +11,7 @@ export function analyze(source, options = {}) {
     catch (err) {
         if (err instanceof QEDError) {
             diagnostics.push(err.toDiagnostic(options.file));
-            return { ok: false, tokens, ast: [], exprTypes: new Map(), resolvedNames: new Map(), diagnostics, modules: new Map(), coercions: new Map() };
+            return { ok: false, tokens, ast: [], exprTypes: new Map(), resolvedNames: new Map(), diagnostics, modules: new Map(), coercions: new Map(), structTraits: new Map() };
         }
         throw err;
     }
@@ -32,6 +32,7 @@ export function analyze(source, options = {}) {
         resolvedNames: checker.resolvedNames,
         diagnostics,
         modules: checker.loadedModules,
-        coercions: checker.coercions
+        coercions: checker.coercions,
+        structTraits: checker.getStructTraits()
     };
 }

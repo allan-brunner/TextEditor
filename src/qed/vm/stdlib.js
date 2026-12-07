@@ -121,22 +121,20 @@ export function registerBuiltinErrors(globals) {
     const fieldInit = makeErrorInitProto(false);
     const init0 = { kind: "Function", proto: makeErrorInitProto(false), upvalues: [] };
     const init1 = { kind: "Function", proto: makeErrorInitProto(true), upvalues: [] };
-    const errorClass = {
-        name: "Error",
-        fieldInit,
-        methods: new Map([
-            ["init$()", init0],
-            ["init$(String)", init1],
-        ]),
-    };
-    globals.set("Error", { kind: "Class", klass: errorClass });
+    globals.set("Error", { kind: "Trait", name: "Error" });
     for (const name of ["MathError", "BoundsError", "ValueError"]) {
-        const sub = {
+        const struct = {
             name,
-            parent: errorClass,
-            methods: new Map(),
+            traits: new Set(["Error"]),
+            fieldInit,
+            methods: new Map([
+                ["init$()", init0],
+                ["init$(String)", init1],
+            ]),
+            staticFields: new Map(),
+            staticMethods: new Map(),
         };
-        globals.set(name, { kind: "Class", klass: sub });
+        globals.set(name, { kind: "Struct", struct });
     }
 }
 export function loadBuiltinModule(name, globals, stdout, loc, invoke, onPlot, readFile) {

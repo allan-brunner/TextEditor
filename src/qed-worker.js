@@ -39,6 +39,7 @@ self.onmessage = (e) => {
       result.exprTypes,
       result.modules,
       result.resolvedNames,
+      result.structTraits,
     );
 
     const vm = new VM({

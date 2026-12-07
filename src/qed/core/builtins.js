@@ -1,6 +1,6 @@
 import { Types, isNumeric, optionalOf, isOrdered } from "./types.js";
-const MathErrorType = { kind: "Class", name: "MathError" };
-const ValueErrorType = { kind: "Class", name: "ValueError" };
+const MathErrorType = { kind: "Struct", name: "MathError" };
+const ValueErrorType = { kind: "Struct", name: "ValueError" };
 const fn = (params, returnType, throwsType) => ({
     kind: "Function",
     params,

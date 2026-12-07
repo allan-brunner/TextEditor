@@ -454,28 +454,34 @@ println("A[0, 0] is still " + A[0, 0] + " (B[0, 0] = " + B[0, 0] + ")");
 `,
   },
   {
-    id: "08_classes.qed",
+    id: "08_structs_and_traits.qed",
     badge: "08",
-    title: "Classes, Encapsulation & Inheritance",
-    subtitle: "public/protected/private, init, inherits & super",
+    title: "Structs, Traits & Value Semantics",
+    subtitle: "struct, trait :, private(set), mutating, static & with {}",
     content: `// ============================================================
-// 08. Classes, Visibility & Inheritance
-// Visibility:
-//   - public (default): accessible anywhere
-//   - protected: accessible inside the declaring class & subclasses
-//   - private: accessible ONLY inside the declaring class (true isolation)
+// 08. Structs, Traits & Pure Value Semantics
+// QED has no reference classes, structs are pure VALUE types:
+//   - Copying a struct creates an independent value (no aliasing)
+//   - Equality (\`==\`) compares values structurally
+//   - Visibility: \`public\` (default), \`private\`, \`public private(set)\`
+//   - Polymorphism is expressed via \`trait\` conformance (\`:\`)
 // ============================================================
 
 import "io";
 import "math";
 
-// Part 1: Encapsulation & class-private access on a mathematical type
+// Part 1: Encapsulation, definite initialization, \`static\` & \`mutating func\`
 /// Exact rational number p/q kept in lowest terms.
-class Rational {
-  private let num: Int = 0;
-  private let den: Int = 1;
+struct Rational {
+  // Readable anywhere; writable only inside Rational.
+  // Non-optional fields without \`=\` MUST be assigned in every \`init\`.
+  public private(set) let num: Int;
+  public private(set) let den: Int;
 
-  private func normalize(): Void {
+  // Static constants belong to the struct type itself.
+  public static const zero: Rational = Rational(0);
+
+  private mutating func normalize(): Void {
     if this.den < 0 {
       this.num = -this.num;
       this.den = -this.den;
@@ -499,119 +505,145 @@ class Rational {
     this.normalize();
   }
 
-  /// Class-private: methods can read private fields of another \`Rational\`.
+  /// Parameterless computed property.
+  func toDouble: Double => this.num / this.den;
+
+  /// Pure method: returns a new Rational (works on \`const\` values).
   func add(other: Rational): Rational =>
     Rational(this.num * other.den + other.num * this.den, this.den * other.den);
 
-  /// Parameterless computed property.
-  func toDouble: Double => this.num / this.den;
+  /// Mutating method: updates \`this\` in place (only allowed on \`let\` variables).
+  mutating func addInPlace(other: Rational): Void {
+    this.num = this.num * other.den + other.num * this.den;
+    this.den = this.den * other.den;
+    this.normalize();
+  }
 
   func format(): String =>
     this.den == 1 ? ("" + this.num) : (this.num + "/" + this.den);
 }
 
-let half = Rational(2, 4);
-let third = Rational(1, 3);
-let sum = half.add(third);
+const half = Rational(2, 4);
+const third = Rational(1, 3);
+const sum = half.add(third);
 println(half.format() + " + " + third.format() + " = " + sum.format() + " (" + sum.toDouble + ")");
 
-// Part 2: Inheritance, protected members, \`super\`, overrides & private isolation
-class Shape {
-  private let id: Int = 0;
-  protected let label: String = "Shape";
+// Value equality works automatically on structs
+println("2/4 == 1/2 -> " + (half == Rational(1, 2)));
 
-  // Protected init: subclasses can call \`super.init(...)\`, external code cannot.
-  protected func init(id: Int, label: String) {
-    this.id = id;
-    this.label = label;
-  }
+// Iterative updates stay strictly local to \`running\` (\`Rational.zero\` is untouched)
+let running = Rational.zero;
+for k in [1 to 4] {
+  running.addInPlace(Rational(1, k));
+}
+println("H_4 = " + running.format() + " (Rational.zero is still " + Rational.zero.format() + ")");
 
-  private func internalTag(): String => "#" + this.id + " " + this.label;
-  protected func header(): String => this.internalTag();
-
-  public func area: Double => 0.0;
-  func describe(): String => this.header() + " (area = " + this.area + ")";
-  func sameId(other: Shape): Boolean => this.id == other.id;
+// Part 2: Traits, \`with { ... }\` copy-updates & polymorphism
+trait Named {
+  func label: String;
 }
 
-class Circle inherits Shape {
-  // True private isolation: Circle's \`private let id\` never collides with Shape's!
-  private let id: String = "circle";
-  private let radius: Double = 1.0;
+trait Shape : Named {
+  func area: Double;
+  func describe(): String;
+}
 
-  func init(id: Int, radius: Double) {
-    super.init(id, "Circle");
+struct Circle : Shape {
+  public const label: String;             // satisfies \`Named.label\` directly!
+  public private(set) let radius: Double;
+  public let note: String?;               // uninitialized Optional defaults to \`None\`
+
+  public static func unit(): Circle => Circle("UnitCircle", 1.0);
+
+  func init(label: String, radius: Double) {
+    this.label = label;
     this.radius = radius;
   }
 
-  // Overrides may widen visibility (protected -> public), never narrow it.
-  public func header(): String => super.header() + " [" + this.id + "]";
   func area: Double => π * this.radius ** 2;
-  func describe(): String => super.describe() + ", r = " + this.radius;
+  func describe(): String => this.label + " (r = " + this.radius + ", area = " + this.area + ")";
+
+  mutating func scale(factor: Double): Void {
+    this.radius *= factor;
+  }
 }
 
-class Rect inherits Shape {
-  private let w: Double = 1.0;
-  private let h: Double = 1.0;
+struct Rect : Shape {
+  public const label: String;
+  public const w: Double;
+  public const h: Double;
 
-  func init(id: Int, w: Double, h: Double) {
-    super.init(id, "Rect");
+  func init(label: String, w: Double, h: Double) {
+    this.label = label;
     this.w = w;
     this.h = h;
   }
 
   func area: Double => this.w * this.h;
+  func describe(): String => this.label + " (" + this.w + "x" + this.h + ", area = " + this.area + ")";
 }
 
-let c = Circle(1, 2.5);
-let r = Rect(1, 3.0, 4.0);
-let shapes: List<Shape> = [c, r];
+// Copying a struct produces an independent value
+const c1 = Circle.unit();
+let c2 = c1;
+c2.scale(2.5);
+println("c1.radius = " + c1.radius + " (unchanged!), c2.radius = " + c2.radius);
+println("c1.note is None? " + c1.note.isNone);
+
+// Functional copy-update with \`with { ... }\` (works on \`const\` structs & fields)
+const r1 = Rect("Tile", 3.0, 4.0);
+const r2 = r1 with { label: "WideTile", w: 6.0 };
+
+// Polymorphic list of any struct conforming to \`Shape\`
+let shapes: List<Shape> = [c1, c2, r1, r2];
 for s in shapes {
-  println(s.describe());
+  println(s.label + " -> " + s.describe());
 }
-println("same Shape id? " + c.sameId(r));
-
-// Bound methods are first-class values
-let describeCircle: () -> String = c.describe;
-println("bound call -> " + describeCircle());
 
 // TRY IT:
-// 1. Try \`println(half.num);\` or \`Shape(0, "raw");\`, QED blocks both at compile time!
-// 2. Type \`c.\` below to see autocomplete automatically hide private & protected members.
+// 1. Try \`c1.scale(2.0);\` or \`c2.radius = 9.0;\`, QED blocks both at compile time!
+// 2. Type \`Circle.\` below to explore static autocomplete, or \`c2.\` for instance members.
 `,
   },
   {
     id: "09_error_handling.qed",
     badge: "09",
     title: "Error Handling & File I/O",
-    subtitle: "Typed throws, try/catch/finally & workspace files",
+    subtitle: "Error trait, typed throws, try/catch/finally & files",
     content: `// ============================================================
 // 09. Typed Error Handling & File I/O
-// Built-in hierarchy: Error -> MathError, BoundsError, ValueError
-// Functions declare \`throws E\` like Swift, and \`catch\` matches
-// error types cleanly like Rust, keeping math formulas clutter-free.
+// Built-in \`trait Error\` implemented by \`MathError\`, \`BoundsError\`,
+// and \`ValueError\` structs. Functions declare \`throws E\` like Swift,
+// and \`catch\` matches concrete structs or traits cleanly like Rust.
 // ============================================================
 
 import "io";
 import "linalg";
 
-// 1. Define a domain-specific error subclass
-class SingularError inherits MathError {
-  func init(msg: String) {
-    super.init(msg);
+// 1. Define a custom error trait & struct implementing \`Error\`
+trait SolverError : Error {}
+
+struct SingularError : SolverError {
+  public const message: String;
+  public const det: Double;
+
+  func init(msg: String, det: Double) {
+    this.message = msg;
+    this.det = det;
   }
 }
 
 /// Solves a square system A * x = b, throwing SingularError if det(A) ≈ 0.
-func solveSquare(A: Matrix, b: Vector): Vector throws MathError {
-  if A.det ~= 0 within 1e-12 {
-    throw SingularError("Matrix is singular (det = 0)");
+func solveSquare(A: Matrix, b: Vector): Vector throws Error {
+  let d = A.det;
+  if d ~= 0 within 1e-12 {
+    throw SingularError("Matrix is singular", d);
   }
   return solve(A, b);
 }
 
 /// Composing throwing functions needs no noisy \`try\` or \`?\` inside formulas.
-func normalEquations(A: Matrix, b: Vector): Vector throws MathError =>
+func normalEquations(A: Matrix, b: Vector): Vector throws Error =>
   solveSquare(A.T * A, A.T * b);
 
 // 2. Top-level scripts may call throwing functions directly
@@ -620,17 +652,21 @@ const rhs = <1.0, 2.0>;
 println("solveSquare = " + solveSquare(okA, rhs));
 
 // 3. Expression-oriented \`try / catch / finally\`
-//    Put more specific subclasses before their parent types.
+//    Put more specific structs/traits before broader traits like \`Error\`.
 const singular = <1.0, 2.0; 2.0, 4.0>;
 let solution = try {
   normalEquations(singular, rhs)
 } catch {
   e: SingularError => {
-    println("Caught SingularError: " + e.message);
+    println("Caught SingularError (det=" + e.det + "): " + e.message);
     zeroVec(2)
   },
-  e: MathError => {
-    println("Caught MathError: " + e.message);
+  e: SolverError => {
+    println("Caught SolverError: " + e.message);
+    zeroVec(2)
+  },
+  e: Error => {
+    println("Caught Error: " + e.message);
     zeroVec(2)
   }
 } finally {
@@ -656,8 +692,8 @@ let lines: List<String> = if fileExists("data.txt") {
 println("file check -> " + lines[0]);
 
 // TRY IT:
-// 1. Remove \`throws MathError\` from \`normalEquations\` to see QED catch the unhandled error.
-// 2. Swap the \`MathError\` arm above \`SingularError\` to see unreachable-arm detection.
+// 1. Remove \`throws Error\` from \`normalEquations\` to see QED catch the unhandled error.
+// 2. Swap the \`Error\` arm above \`SingularError\` to see unreachable-arm detection.
 `,
   },
   {

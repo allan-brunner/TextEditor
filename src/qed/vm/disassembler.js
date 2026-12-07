@@ -12,7 +12,8 @@ export function formatConstant(v) {
         case "Void": return "Void";
         case "Function": return `<fn ${v.proto.name}>`;
         case "NativeFunc": return `<native ${v.name}>`;
-        case "Class": return `<class ${v.klass.name}>`;
+        case "Struct": return `<struct ${v.struct.name}>`;
+        case "Trait": return `<trait ${v.name}>`;
         default: return `<${v.kind}>`;
     }
 }

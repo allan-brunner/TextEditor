@@ -17,6 +17,9 @@ export function isOrdered(t) {
 export function isOrderedNumeric(t) {
     return isNumeric(t) && !(t.kind === "Primitive" && t.name === "Complex");
 }
+function isNominal(t) {
+    return t.kind === "Struct" || t.kind === "Trait";
+}
 /**
  * Strict subtyping where runtime value representations are directly compatible
  * without emitting a CAST_NUM conversion.
@@ -34,7 +37,7 @@ export function isRepresentationSubtype(source, target, isSubclass) {
             return true;
         return isRepresentationSubtype(source, target.inner, isSubclass);
     }
-    if (source.kind === "Class" && target.kind === "Class" && isSubclass) {
+    if (isNominal(source) && target.kind === "Trait" && isSubclass) {
         return isSubclass(source.name, target.name);
     }
     if (source.kind === "Function" && target.kind === "Function") {
@@ -78,7 +81,8 @@ export function typeToString(t) {
         case "Map": return `Map<${typeToString(t.key)}, ${typeToString(t.value)}>`;
         case "Vector": return `Vector<${typeToString(t.element)}>`;
         case "Matrix": return `Matrix<${typeToString(t.element)}>`;
-        case "Class": return t.name;
+        case "Struct": return t.name;
+        case "Trait": return t.name;
         case "Function": {
             const th = t.throwsType ? ` throws ${typeToString(t.throwsType)}` : "";
             return `(${t.params.map(typeToString).join(", ")}) -> ${typeToString(t.returnType)}${th}`;
@@ -102,7 +106,8 @@ export function typeEquals(a, b) {
         }
         case "Vector":
         case "Matrix": return typeEquals(a.element, b.element);
-        case "Class": return a.name === b.name;
+        case "Struct": return a.name === b.name;
+        case "Trait": return a.name === b.name;
         case "Function": {
             const bf = b;
             const throwsEq = (!a.throwsType && !bf.throwsType) ||
@@ -150,7 +155,7 @@ export function isAssignable(source, target, isSubclass) {
             return true;
         return isAssignable(source, target.inner, isSubclass);
     }
-    if (source.kind === "Class" && target.kind === "Class" && isSubclass) {
+    if (isNominal(source) && target.kind === "Trait" && isSubclass) {
         return isSubclass(source.name, target.name);
     }
     if (source.kind === "Primitive" && target.kind === "Primitive") {
@@ -181,7 +186,7 @@ export function isThrowsCompatible(source, target, isSubclass) {
         return false;
     if (typeEquals(source, target))
         return true;
-    if (source.kind === "Class" && target.kind === "Class" && isSubclass) {
+    if (isNominal(source) && target.kind === "Trait" && isSubclass) {
         return isSubclass(source.name, target.name);
     }
     return false;
@@ -224,10 +229,10 @@ export function commonType(a, b, isSubclass, commonAncestor) {
         return b;
     if (isAssignable(b, a, isSubclass))
         return a;
-    if (a.kind === "Class" && b.kind === "Class" && commonAncestor) {
+    if (isNominal(a) && isNominal(b) && commonAncestor) {
         const anc = commonAncestor(a.name, b.name);
         if (anc)
-            return { kind: "Class", name: anc };
+            return { kind: "Trait", name: anc };
     }
     return undefined;
 }

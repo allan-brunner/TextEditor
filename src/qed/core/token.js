@@ -67,10 +67,12 @@ export var TokenType;
     // Declaration & control-flow keywords
     TokenType["IMPORT"] = "IMPORT";
     TokenType["PUBLIC"] = "PUBLIC";
-    TokenType["PROTECTED"] = "PROTECTED";
     TokenType["PRIVATE"] = "PRIVATE";
-    TokenType["CLASS"] = "CLASS";
-    TokenType["INHERITS"] = "INHERITS";
+    TokenType["STRUCT"] = "STRUCT";
+    TokenType["TRAIT"] = "TRAIT";
+    TokenType["MUTATING"] = "MUTATING";
+    TokenType["STATIC"] = "STATIC";
+    TokenType["WITH"] = "WITH";
     TokenType["FUNC"] = "FUNC";
     TokenType["LET"] = "LET";
     TokenType["CONST"] = "CONST";
@@ -89,7 +91,6 @@ export var TokenType;
     TokenType["TO"] = "TO";
     TokenType["UNTIL"] = "UNTIL";
     TokenType["BY"] = "BY";
-    TokenType["SUPER"] = "SUPER";
     TokenType["TRY"] = "TRY";
     TokenType["CATCH"] = "CATCH";
     TokenType["FINALLY"] = "FINALLY";
@@ -130,10 +131,12 @@ export const KEYWORDS = new Map(Object.entries({
     // Keywords
     import: TokenType.IMPORT,
     public: TokenType.PUBLIC,
-    protected: TokenType.PROTECTED,
     private: TokenType.PRIVATE,
-    class: TokenType.CLASS,
-    inherits: TokenType.INHERITS,
+    struct: TokenType.STRUCT,
+    trait: TokenType.TRAIT,
+    mutating: TokenType.MUTATING,
+    static: TokenType.STATIC,
+    with: TokenType.WITH,
     func: TokenType.FUNC,
     let: TokenType.LET,
     const: TokenType.CONST,
@@ -157,7 +160,6 @@ export const KEYWORDS = new Map(Object.entries({
     to: TokenType.TO,
     until: TokenType.UNTIL,
     by: TokenType.BY,
-    super: TokenType.SUPER,
     _: TokenType.UNDERLINE,
     // Types
     Boolean: TokenType.TYPE_BOOLEAN,

@@ -82,20 +82,22 @@ export var OpCode;
     OpCode[OpCode["SLICE"] = 63] = "SLICE";
     OpCode[OpCode["ITER_INIT"] = 64] = "ITER_INIT";
     OpCode[OpCode["ITER_NEXT"] = 65] = "ITER_NEXT";
-    // Functions and classes
+    // Functions and structs
     OpCode[OpCode["CLOSURE"] = 66] = "CLOSURE";
     OpCode[OpCode["CALL"] = 67] = "CALL";
     OpCode[OpCode["RETURN"] = 68] = "RETURN";
-    OpCode[OpCode["CLASS"] = 69] = "CLASS";
-    OpCode[OpCode["INHERIT"] = 70] = "INHERIT";
-    OpCode[OpCode["METHOD"] = 71] = "METHOD";
-    OpCode[OpCode["FIELD_INIT"] = 72] = "FIELD_INIT";
-    OpCode[OpCode["GET_PROP"] = 73] = "GET_PROP";
-    OpCode[OpCode["SET_PROP"] = 74] = "SET_PROP";
-    OpCode[OpCode["GET_SUPER"] = 75] = "GET_SUPER";
-    OpCode[OpCode["CONSTRUCT"] = 76] = "CONSTRUCT";
-    OpCode[OpCode["INVOKE"] = 77] = "INVOKE";
-    OpCode[OpCode["IMPORT_BUILTIN"] = 78] = "IMPORT_BUILTIN";
+    OpCode[OpCode["CLONE"] = 69] = "CLONE";
+    OpCode[OpCode["STRUCT"] = 70] = "STRUCT";
+    OpCode[OpCode["TRAIT"] = 71] = "TRAIT";
+    OpCode[OpCode["ATTACH_TRAIT"] = 72] = "ATTACH_TRAIT";
+    OpCode[OpCode["METHOD"] = 73] = "METHOD";
+    OpCode[OpCode["STATIC_METHOD"] = 74] = "STATIC_METHOD";
+    OpCode[OpCode["FIELD_INIT"] = 75] = "FIELD_INIT";
+    OpCode[OpCode["GET_PROP"] = 76] = "GET_PROP";
+    OpCode[OpCode["SET_PROP"] = 77] = "SET_PROP";
+    OpCode[OpCode["CONSTRUCT"] = 78] = "CONSTRUCT";
+    OpCode[OpCode["INVOKE"] = 79] = "INVOKE";
+    OpCode[OpCode["IMPORT_BUILTIN"] = 80] = "IMPORT_BUILTIN";
 })(OpCode || (OpCode = {}));
 export const OPCODE_INFO = {
     [OpCode.CONST]: { name: "CONST", operands: "const16" },
@@ -167,13 +169,15 @@ export const OPCODE_INFO = {
     [OpCode.CLOSURE]: { name: "CLOSURE", operands: "const16" },
     [OpCode.CALL]: { name: "CALL", operands: "u8" },
     [OpCode.RETURN]: { name: "RETURN", operands: "none" },
-    [OpCode.CLASS]: { name: "CLASS", operands: "const16" },
-    [OpCode.INHERIT]: { name: "INHERIT", operands: "none" },
+    [OpCode.CLONE]: { name: "CLONE", operands: "none" },
+    [OpCode.STRUCT]: { name: "STRUCT", operands: "const16" },
+    [OpCode.TRAIT]: { name: "TRAIT", operands: "const16" },
+    [OpCode.ATTACH_TRAIT]: { name: "ATTACH_TRAIT", operands: "const16" },
     [OpCode.METHOD]: { name: "METHOD", operands: "const16" },
+    [OpCode.STATIC_METHOD]: { name: "STATIC_METHOD", operands: "const16" },
     [OpCode.FIELD_INIT]: { name: "FIELD_INIT", operands: "const16" },
     [OpCode.GET_PROP]: { name: "GET_PROP", operands: "const16" },
     [OpCode.SET_PROP]: { name: "SET_PROP", operands: "const16" },
-    [OpCode.GET_SUPER]: { name: "GET_SUPER", operands: "const16" },
     [OpCode.CONSTRUCT]: { name: "CONSTRUCT", operands: "const16_u8" },
     [OpCode.INVOKE]: { name: "INVOKE", operands: "const16_u8" },
     [OpCode.IMPORT_BUILTIN]: { name: "IMPORT_BUILTIN", operands: "const16" },

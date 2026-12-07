@@ -1251,7 +1251,8 @@ export class Renderer {
     const map = {
       function: { tag: "fn", color: theme.get("function") ?? "#82aaff" },
       method: { tag: "m", color: theme.get("function") ?? "#82aaff" },
-      class: { tag: "cls", color: theme.get("type") ?? "#ffcb6b" },
+      struct: { tag: "st", color: theme.get("type") ?? "#ffcb6b" },
+      trait: { tag: "tr", color: theme.get("type") ?? "#ffcb6b" },
       type: { tag: "typ", color: theme.get("type") ?? "#ffcb6b" },
       field: { tag: "fld", color: theme.get("string") ?? "#a3be8c" },
       property: { tag: "prp", color: theme.get("string") ?? "#a3be8c" },
@@ -1338,10 +1339,6 @@ export class Renderer {
       this.topBarHeight + 4,
       Math.min(editorBottom - boxH - 4, boxY),
     );
-
-    // Shadow, background, border
-    ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
-    ctx.fillRect(boxX + 3, boxY + 3, boxW, boxH);
 
     ctx.fillStyle = theme.get("topbarBg") ?? "#060911";
     ctx.fillRect(boxX, boxY, boxW, boxH);
