@@ -892,4 +892,145 @@ println(outcome);
 // 2. Type \`Expr.\` on a new line to inspect all variants & their named fields via autocomplete.
 `,
   },
+  {
+    id: "12_pattern_matching.qed",
+    badge: "12",
+    title: "Pattern Matching & Symbolic Math",
+    subtitle: "Named destructuring, as : Type, Some/None, guards & ASTs",
+    content: `// ============================================================
+// 12. Pattern Matching & Symbolic Differentiation
+// QED's \`match\` supports named field destructuring (order-independent!),
+// \`as alias: Type\` runtime type narrowing, \`Some(x)\`/\`None\` unwrapping,
+// \`if\` guards, and mandatory compile-time exhaustiveness checks.
+// ============================================================
+
+import "io";
+import "math";
+
+// 1. Struct & Trait destructuring with \`as alias: Type\`
+trait Node {
+  func value: Int;
+}
+
+struct Leaf : Node {
+  public const v: Int;
+  func init(v: Int) { this.v = v; }
+  func value: Int => this.v;
+}
+
+struct Boxed {
+  public const inner: Node;
+  public const weight: Int;
+  func init(inner: Node, weight: Int) {
+    this.inner = inner;
+    this.weight = weight;
+  }
+}
+
+let b = Boxed(Leaf(29), 13);
+
+// Extract fields by name (any order), narrow \`inner\` to \`Leaf\` as \`leaf\`:
+let score = match b {
+  Boxed { weight, inner as leaf: Leaf } => leaf.value + weight,
+  Boxed { inner } => inner.value,
+};
+println("destructured score = " + score);
+
+// 2. Optionals (\`Some\` / \`None\`) & math-friendly \`if\` guards
+//    Use \`if\` guards to compare against existing constants or with \`~=\`.
+func describeAngle(angle: Double?): String => match angle {
+  None => "undefined angle",
+  Some(θ) if θ ~= 0 => "0 rad (aligned)",
+  Some(θ) if θ ~= π / 2 => "π/2 rad (perpendicular)",
+  Some(θ) if θ ~= π => "π rad (opposite)",
+  Some(θ) => θ + " rad",
+};
+
+println("angle(π/2)  -> " + describeAngle(π / 2));
+println("angle(None) -> " + describeAngle(None));
+
+// 3. Symbolic Algebra: evaluate, simplify & differentiate an expression tree
+enum Expr {
+  Lit { value: Double },
+  Var { name: String },
+  Binary { op: String, left: Expr, right: Expr },
+}
+
+func formatExpr(e: Expr): String => match e {
+  Expr.Lit { value } => "" + value,
+  Expr.Var { name } => name,
+  Expr.Binary { op, left, right } =>
+    "(" + formatExpr(left) + " " + op + " " + formatExpr(right) + ")",
+};
+
+func eval(e: Expr, x: Double): Double => match e {
+  Expr.Lit { value } => value,
+  Expr.Var { name } if name == "x" => x,
+  Expr.Var {} => 0.0,
+  Expr.Binary { op: "+", left, right } => eval(left, x) + eval(right, x),
+  Expr.Binary { op: "-", left, right } => eval(left, x) - eval(right, x),
+  Expr.Binary { op: "*", left, right } => eval(left, x) * eval(right, x),
+  Expr.Binary {} => 0.0,
+};
+
+/// Symbolic differentiation: d/dv of an Expr (sum & product rules).
+func diffSym(e: Expr, v: String): Expr => match e {
+  Expr.Lit {} => Expr.Lit { value: 0.0 },
+  Expr.Var { name } if name == v => Expr.Lit { value: 1.0 },
+  Expr.Var {} => Expr.Lit { value: 0.0 },
+  Expr.Binary { op: "+", left, right } =>
+    Expr.Binary { op: "+", left: diffSym(left, v), right: diffSym(right, v) },
+  Expr.Binary { op: "-", left, right } =>
+    Expr.Binary { op: "-", left: diffSym(left, v), right: diffSym(right, v) },
+  Expr.Binary { op: "*", left, right } =>
+    Expr.Binary {
+      op: "+",
+      left: Expr.Binary { op: "*", left: diffSym(left, v), right: right },
+      right: Expr.Binary { op: "*", left: left, right: diffSym(right, v) },
+    },
+  Expr.Binary {} => Expr.Lit { value: 0.0 },
+};
+
+/// Algebraic simplification using nested patterns & guards.
+func simplify(e: Expr): Expr => match e {
+  Expr.Binary { op, left, right } => {
+    let node = Expr.Binary { op: op, left: simplify(left), right: simplify(right) };
+    match node {
+      Expr.Binary { op: "+", left: Expr.Lit { value as a }, right: Expr.Lit { value as b } } => Expr.Lit { value: a + b },
+      Expr.Binary { op: "*", left: Expr.Lit { value as a }, right: Expr.Lit { value as b } } => Expr.Lit { value: a * b },
+      Expr.Binary { op: "+", left: Expr.Lit { value }, right } if value ~= 0 => right,
+      Expr.Binary { op: "+", left, right: Expr.Lit { value } } if value ~= 0 => left,
+      Expr.Binary { op: "*", left: Expr.Lit { value }, right: _ } if value ~= 0 => Expr.Lit { value: 0.0 },
+      Expr.Binary { op: "*", left: _, right: Expr.Lit { value } } if value ~= 0 => Expr.Lit { value: 0.0 },
+      Expr.Binary { op: "*", left: Expr.Lit { value }, right } if value ~= 1 => right,
+      Expr.Binary { op: "*", left, right: Expr.Lit { value } } if value ~= 1 => left,
+      other => other,
+    }
+  },
+  leaf => leaf,
+};
+
+// Build f(x) = x * x + 3 * x + 2
+const x = Expr.Var { name: "x" };
+const f = Expr.Binary {
+  op: "+",
+  left: Expr.Binary {
+    op: "+",
+    left: Expr.Binary { op: "*", left: x, right: x },
+    right: Expr.Binary { op: "*", left: Expr.Lit { value: 3.0 }, right: x },
+  },
+  right: Expr.Lit { value: 2.0 },
+};
+
+const df = simplify(diffSym(f, "x"));
+println("f(x)  = " + formatExpr(f));
+println("f'(x) = " + formatExpr(df));
+println("f(4)  = " + eval(f, 4.0) + ", f'(4) = " + eval(df, 4.0));
+
+// TRY IT:
+// 1. Add a \`Neg { inner: Expr }\` variant to \`Expr\`, QED will immediately flag
+//    every \`match\` in \`formatExpr\`, \`eval\`, \`diffSym\`, and \`simplify\` that needs updating!
+// 2. Delete \`Expr.Var {}\` in \`eval\` to see why guarded arms don't satisfy exhaustiveness.
+`,
+  },
 ];

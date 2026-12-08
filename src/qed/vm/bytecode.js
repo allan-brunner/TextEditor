@@ -91,15 +91,17 @@ export var OpCode;
     OpCode[OpCode["TRAIT"] = 71] = "TRAIT";
     OpCode[OpCode["ENUM"] = 72] = "ENUM";
     OpCode[OpCode["BUILD_ENUM"] = 73] = "BUILD_ENUM";
-    OpCode[OpCode["ATTACH_TRAIT"] = 74] = "ATTACH_TRAIT";
-    OpCode[OpCode["METHOD"] = 75] = "METHOD";
-    OpCode[OpCode["STATIC_METHOD"] = 76] = "STATIC_METHOD";
-    OpCode[OpCode["FIELD_INIT"] = 77] = "FIELD_INIT";
-    OpCode[OpCode["GET_PROP"] = 78] = "GET_PROP";
-    OpCode[OpCode["SET_PROP"] = 79] = "SET_PROP";
-    OpCode[OpCode["CONSTRUCT"] = 80] = "CONSTRUCT";
-    OpCode[OpCode["INVOKE"] = 81] = "INVOKE";
-    OpCode[OpCode["IMPORT_BUILTIN"] = 82] = "IMPORT_BUILTIN";
+    OpCode[OpCode["IS_VARIANT"] = 74] = "IS_VARIANT";
+    OpCode[OpCode["GET_VARIANT_FIELD"] = 75] = "GET_VARIANT_FIELD";
+    OpCode[OpCode["ATTACH_TRAIT"] = 76] = "ATTACH_TRAIT";
+    OpCode[OpCode["METHOD"] = 77] = "METHOD";
+    OpCode[OpCode["STATIC_METHOD"] = 78] = "STATIC_METHOD";
+    OpCode[OpCode["FIELD_INIT"] = 79] = "FIELD_INIT";
+    OpCode[OpCode["GET_PROP"] = 80] = "GET_PROP";
+    OpCode[OpCode["SET_PROP"] = 81] = "SET_PROP";
+    OpCode[OpCode["CONSTRUCT"] = 82] = "CONSTRUCT";
+    OpCode[OpCode["INVOKE"] = 83] = "INVOKE";
+    OpCode[OpCode["IMPORT_BUILTIN"] = 84] = "IMPORT_BUILTIN";
 })(OpCode || (OpCode = {}));
 export const OPCODE_INFO = {
     [OpCode.CONST]: { name: "CONST", operands: "const16" },
@@ -183,6 +185,8 @@ export const OPCODE_INFO = {
     [OpCode.CONSTRUCT]: { name: "CONSTRUCT", operands: "const16_u8" },
     [OpCode.ENUM]: { name: "ENUM", operands: "const16" },
     [OpCode.BUILD_ENUM]: { name: "BUILD_ENUM", operands: "const16_u8" },
+    [OpCode.IS_VARIANT]: { name: "IS_VARIANT", operands: "const16" },
+    [OpCode.GET_VARIANT_FIELD]: { name: "GET_VARIANT_FIELD", operands: "const16" },
     [OpCode.INVOKE]: { name: "INVOKE", operands: "const16_u8" },
     [OpCode.IMPORT_BUILTIN]: { name: "IMPORT_BUILTIN", operands: "const16" },
 };

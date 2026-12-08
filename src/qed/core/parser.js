@@ -1066,25 +1066,122 @@ export class Parser {
         }
         return { kind: "If", condition, success, fail, token };
     }
-    parseMatchPattern() {
+    parsePattern() {
+        const first = this.parseSinglePattern();
+        if (!this.check(TokenType.PIPE))
+            return first;
+        const token = this.peek();
+        const patterns = [first];
+        while (this.match(TokenType.PIPE)) {
+            patterns.push(this.parseSinglePattern());
+        }
+        return { kind: "OrPat", patterns, token };
+    }
+    parseFieldPattern() {
+        const field = this.consume(TokenType.IDENT, "Expected field name in pattern.");
+        if (this.check(TokenType.IDENT) && this.peek().lexeme === "as") {
+            this.advance();
+            if (this.match(TokenType.UNDERLINE)) {
+                const under = this.previous();
+                if (this.match(TokenType.COLON)) {
+                    const typeAnnotation = this.parseType();
+                    return { field, pattern: { kind: "TypedPat", typeAnnotation, token: under } };
+                }
+                return { field, pattern: { kind: "WildcardPat", token: under } };
+            }
+            const alias = this.consume(TokenType.IDENT, "Expected binding name or '_' after 'as'.");
+            if (this.match(TokenType.COLON)) {
+                const typeAnnotation = this.parseType();
+                return { field, pattern: { kind: "TypedPat", binding: alias, typeAnnotation, token: alias } };
+            }
+            return { field, pattern: { kind: "BindingPat", name: alias, token: alias } };
+        }
+        if (this.match(TokenType.COLON)) {
+            return { field, pattern: this.parsePattern() };
+        }
+        return { field, pattern: { kind: "BindingPat", name: field, token: field } };
+    }
+    parseBraceFieldPatterns() {
+        const fields = [];
+        while (!this.check(TokenType.RIGHT_BRACE) && !this.isAtEnd()) {
+            fields.push(this.parseFieldPattern());
+            if (!this.match(TokenType.COMMA))
+                break;
+        }
+        this.consume(TokenType.RIGHT_BRACE, "Expected '}' after field patterns.");
+        return fields;
+    }
+    parseSinglePattern() {
+        if (this.match(TokenType.LEFT_PAREN)) {
+            const inner = this.parsePattern();
+            this.consume(TokenType.RIGHT_PAREN, "Expected ')' after pattern.");
+            return inner;
+        }
+        if (this.match(TokenType.UNDERLINE)) {
+            const token = this.previous();
+            if (this.match(TokenType.COLON)) {
+                const typeAnnotation = this.parseType();
+                return { kind: "TypedPat", typeAnnotation, token };
+            }
+            return { kind: "WildcardPat", token };
+        }
         if (this.match(TokenType.MINUS, TokenType.PLUS)) {
             const operator = this.previous();
-            return { kind: "Unary", operator, operand: this.withLambdaAllowed(false, () => this.parsePrimary()) };
+            if (!this.check(TokenType.INT_LIT) && !this.check(TokenType.FLOAT_LIT) && !this.check(TokenType.COMPLEX_LIT)) {
+                throw new ParseError("Expected numeric literal after sign in pattern.", this.peek());
+            }
+            const operand = this.parsePrimary();
+            return { kind: "LiteralPat", expr: { kind: "Unary", operator, operand }, token: operator };
         }
-        let pat = this.parsePrimary();
-        while (this.match(TokenType.DOT)) {
-            const name = this.consume(TokenType.IDENT, "Expected variant or member name after '.'.");
-            pat = { kind: "MemberAccess", object: pat, name };
+        if (this.check(TokenType.INT_LIT) ||
+            this.check(TokenType.FLOAT_LIT) ||
+            this.check(TokenType.COMPLEX_LIT) ||
+            this.check(TokenType.STRING_LIT) ||
+            this.check(TokenType.TRUE) ||
+            this.check(TokenType.FALSE) ||
+            this.check(TokenType.NONE)) {
+            const expr = this.parsePrimary();
+            return { kind: "LiteralPat", expr, token: this.previous() };
         }
-        return pat;
+        if (this.match(TokenType.IDENT)) {
+            const token = this.previous();
+            if (token.lexeme === "Some" && this.match(TokenType.LEFT_PAREN)) {
+                const inner = this.parsePattern();
+                this.consume(TokenType.RIGHT_PAREN, "Expected ')' after 'Some' pattern.");
+                return { kind: "SomePat", inner, token };
+            }
+            if (this.match(TokenType.DOT)) {
+                const variant = this.consume(TokenType.IDENT, "Expected enum variant name after '.'.");
+                if (this.match(TokenType.LEFT_BRACE)) {
+                    const fields = this.parseBraceFieldPatterns();
+                    return { kind: "EnumPat", enumName: token, variant, fields, hasBraces: true, token };
+                }
+                return { kind: "EnumPat", enumName: token, variant, fields: [], hasBraces: false, token };
+            }
+            if (this.match(TokenType.LEFT_BRACE)) {
+                const fields = this.parseBraceFieldPatterns();
+                return { kind: "StructPat", typeName: token, fields, token };
+            }
+            if (this.match(TokenType.COLON)) {
+                const typeAnnotation = this.parseType();
+                return { kind: "TypedPat", binding: token, typeAnnotation, token };
+            }
+            return { kind: "BindingPat", name: token, token };
+        }
+        const tok = this.peek();
+        throw new ParseError(`Expected match pattern, got '${tok.lexeme}'.`, tok);
     }
     parseMatchArm() {
-        const patterns = this.parseExprWhile(() => this.parseMatchPattern(), TokenType.PIPE);
+        const pattern = this.parsePattern();
+        let guard;
+        if (this.match(TokenType.IF)) {
+            guard = this.withLambdaAllowed(false, () => this.withBraceInitAllowed(true, () => this.parseExpression()));
+        }
         this.consume(TokenType.FAT_ARROW, "Expected '=>' after pattern.");
         const success = this.match(TokenType.LEFT_BRACE)
             ? this.parseBlock()
             : this.parseExpression();
-        return { patterns, success };
+        return { pattern, ...(guard ? { guard } : {}), success };
     }
     parseCatchArm() {
         let binding;

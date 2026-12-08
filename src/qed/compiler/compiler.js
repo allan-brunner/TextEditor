@@ -596,6 +596,119 @@ export class Compiler {
         }
         this.operandDepth = depthBefore + 1;
     }
+    compilePattern(pat, valSlot, failJumps, baseDepth) {
+        const loc = locOf(pat.token);
+        switch (pat.kind) {
+            case "WildcardPat":
+                return;
+            case "BindingPat": {
+                const slot = this.declareLocal(pat.name.lexeme);
+                this.chunk.emitOpU16(OpCode.GET_LOCAL, valSlot, loc);
+                this.chunk.emitOpU16(OpCode.SET_LOCAL, slot, loc);
+                this.chunk.emitOp(OpCode.POP, loc);
+                this.operandDepth = baseDepth;
+                return;
+            }
+            case "LiteralPat": {
+                this.chunk.emitOpU16(OpCode.GET_LOCAL, valSlot, loc);
+                this.operandDepth = baseDepth + 1;
+                this.compileExpr(pat.expr);
+                this.chunk.emitOp(OpCode.EQ, loc);
+                failJumps.push(this.chunk.emitJump(OpCode.JUMP_IF_FALSE, loc));
+                this.operandDepth = baseDepth;
+                return;
+            }
+            case "TypedPat": {
+                if (pat.typeAnnotation.kind === "NamedType" &&
+                    pat.typeAnnotation.name.type === TokenType.IDENT) {
+                    const typeIdx = this.chunk.addConstant(V.str(pat.typeAnnotation.name.lexeme));
+                    this.chunk.emitOpU16(OpCode.GET_LOCAL, valSlot, loc);
+                    this.chunk.emitOpU16(OpCode.GET_GLOBAL, typeIdx, loc);
+                    this.chunk.emitOp(OpCode.IS_INSTANCE, loc);
+                    failJumps.push(this.chunk.emitJump(OpCode.JUMP_IF_FALSE, loc));
+                    this.operandDepth = baseDepth;
+                }
+                if (pat.binding) {
+                    const slot = this.declareLocal(pat.binding.lexeme);
+                    this.chunk.emitOpU16(OpCode.GET_LOCAL, valSlot, loc);
+                    this.chunk.emitOpU16(OpCode.SET_LOCAL, slot, loc);
+                    this.chunk.emitOp(OpCode.POP, loc);
+                    this.operandDepth = baseDepth;
+                }
+                return;
+            }
+            case "SomePat": {
+                this.chunk.emitOpU16(OpCode.GET_LOCAL, valSlot, loc);
+                this.chunk.emitOp(OpCode.NONE, loc);
+                this.chunk.emitOp(OpCode.NEQ, loc);
+                failJumps.push(this.chunk.emitJump(OpCode.JUMP_IF_FALSE, loc));
+                this.operandDepth = baseDepth;
+                this.compilePattern(pat.inner, valSlot, failJumps, baseDepth);
+                return;
+            }
+            case "StructPat": {
+                const typeIdx = this.chunk.addConstant(V.str(pat.typeName.lexeme));
+                this.chunk.emitOpU16(OpCode.GET_LOCAL, valSlot, loc);
+                this.chunk.emitOpU16(OpCode.GET_GLOBAL, typeIdx, loc);
+                this.chunk.emitOp(OpCode.IS_INSTANCE, loc);
+                failJumps.push(this.chunk.emitJump(OpCode.JUMP_IF_FALSE, loc));
+                this.operandDepth = baseDepth;
+                for (const fp of pat.fields) {
+                    const fLoc = locOf(fp.field);
+                    const fieldSlot = this.allocTempSlot();
+                    const propIdx = this.chunk.addConstant(V.str(fp.field.lexeme));
+                    this.chunk.emitOpU16(OpCode.GET_LOCAL, valSlot, fLoc);
+                    this.chunk.emitOpU16(OpCode.GET_PROP, propIdx, fLoc);
+                    this.chunk.emitOpU16(OpCode.SET_LOCAL, fieldSlot, fLoc);
+                    this.chunk.emitOp(OpCode.POP, fLoc);
+                    this.operandDepth = baseDepth;
+                    this.compilePattern(fp.pattern, fieldSlot, failJumps, baseDepth);
+                }
+                return;
+            }
+            case "EnumPat": {
+                const enumIdx = this.chunk.addConstant(V.str(pat.enumName.lexeme));
+                const varIdx = this.chunk.addConstant(V.str(pat.variant.lexeme));
+                this.chunk.emitOpU16(OpCode.GET_LOCAL, valSlot, loc);
+                this.chunk.emitOpU16(OpCode.GET_GLOBAL, enumIdx, loc);
+                this.chunk.emitOpU16(OpCode.IS_VARIANT, varIdx, loc);
+                failJumps.push(this.chunk.emitJump(OpCode.JUMP_IF_FALSE, loc));
+                this.operandDepth = baseDepth;
+                for (const fp of pat.fields) {
+                    const fLoc = locOf(fp.field);
+                    const fieldSlot = this.allocTempSlot();
+                    const fieldIdx = this.chunk.addConstant(V.str(fp.field.lexeme));
+                    this.chunk.emitOpU16(OpCode.GET_LOCAL, valSlot, fLoc);
+                    this.chunk.emitOpU16(OpCode.GET_VARIANT_FIELD, fieldIdx, fLoc);
+                    this.chunk.emitOpU16(OpCode.SET_LOCAL, fieldSlot, fLoc);
+                    this.chunk.emitOp(OpCode.POP, fLoc);
+                    this.operandDepth = baseDepth;
+                    this.compilePattern(fp.pattern, fieldSlot, failJumps, baseDepth);
+                }
+                return;
+            }
+            case "OrPat": {
+                const matchJumps = [];
+                for (let i = 0; i < pat.patterns.length; i++) {
+                    const isLast = i === pat.patterns.length - 1;
+                    if (isLast) {
+                        this.compilePattern(pat.patterns[i], valSlot, failJumps, baseDepth);
+                    }
+                    else {
+                        const subFails = [];
+                        this.compilePattern(pat.patterns[i], valSlot, subFails, baseDepth);
+                        matchJumps.push(this.chunk.emitJump(OpCode.JUMP, loc));
+                        for (const sf of subFails)
+                            this.chunk.patchJump(sf);
+                    }
+                }
+                for (const mj of matchJumps)
+                    this.chunk.patchJump(mj);
+                this.operandDepth = baseDepth;
+                return;
+            }
+        }
+    }
     emitExpr(expr) {
         switch (expr.kind) {
             case "IntLit": {
@@ -1134,35 +1247,33 @@ export class Compiler {
                 }
                 const endJumps = [];
                 for (const arm of expr.arms) {
-                    const hasWildcard = arm.patterns.some((p) => p.kind === "Wildcard");
-                    if (hasWildcard) {
+                    this.beginScope();
+                    const failJumps = [];
+                    try {
+                        this.operandDepth = baseDepth;
+                        this.compilePattern(arm.pattern, subjectSlot, failJumps, baseDepth);
+                        if (arm.guard) {
+                            this.operandDepth = baseDepth;
+                            this.compileExpr(arm.guard);
+                            failJumps.push(this.chunk.emitJump(OpCode.JUMP_IF_FALSE, locOf(arm.pattern.token)));
+                            this.operandDepth = baseDepth;
+                        }
                         this.operandDepth = baseDepth;
                         this.compileExpr(arm.success);
                         endJumps.push(this.chunk.emitJump(OpCode.JUMP, loc));
-                        continue;
                     }
-                    const matchJumps = [];
-                    for (const pat of arm.patterns) {
-                        this.chunk.emitOpU16(OpCode.GET_LOCAL, subjectSlot, loc);
-                        this.operandDepth = baseDepth + 1;
-                        this.compileExpr(pat);
-                        this.chunk.emitOp(OpCode.EQ, loc);
-                        matchJumps.push(this.chunk.emitJump(OpCode.JUMP_IF_TRUE, loc));
-                        this.operandDepth = baseDepth;
+                    finally {
+                        this.endScope();
                     }
-                    const nextArmJump = this.chunk.emitJump(OpCode.JUMP, loc);
-                    for (const mj of matchJumps) {
-                        this.chunk.patchJump(mj);
+                    for (const fj of failJumps) {
+                        this.chunk.patchJump(fj);
                     }
-                    this.operandDepth = baseDepth;
-                    this.compileExpr(arm.success);
-                    endJumps.push(this.chunk.emitJump(OpCode.JUMP, loc));
-                    this.chunk.patchJump(nextArmJump);
                 }
                 this.chunk.emitOp(OpCode.VOID, loc);
                 for (const ej of endJumps) {
                     this.chunk.patchJump(ej);
                 }
+                this.operandDepth = baseDepth + 1;
                 return;
             }
             case "For": {
