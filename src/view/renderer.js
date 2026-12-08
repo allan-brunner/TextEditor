@@ -1253,6 +1253,7 @@ export class Renderer {
       method: { tag: "m", color: theme.get("function") ?? "#82aaff" },
       struct: { tag: "st", color: theme.get("type") ?? "#ffcb6b" },
       trait: { tag: "tr", color: theme.get("type") ?? "#ffcb6b" },
+      enum: { tag: "en", color: theme.get("type") ?? "#ffcb6b" },
       type: { tag: "typ", color: theme.get("type") ?? "#ffcb6b" },
       field: { tag: "fld", color: theme.get("string") ?? "#a3be8c" },
       property: { tag: "prp", color: theme.get("string") ?? "#a3be8c" },

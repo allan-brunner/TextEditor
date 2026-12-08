@@ -774,4 +774,122 @@ scatter([r1, r2, r3], [0.0, 0.0, 0.0]);
 //   plotComplex(t => (1 + 0.35 * cos(5 * t)) * (cos(t) + 1i * sin(t)), 0, 2π);
 `,
   },
+  {
+    id: "11_enums.qed",
+    badge: "11",
+    title: "Enums & Algebraic Data Types",
+    subtitle: "Unit & named-field variants, recursive trees & Error enums",
+    content: `// ============================================================
+// 11. Tagged Enums & Algebraic Data Types
+// Enums represent a closed, finite set of cases, every variant
+// is a pure value type with automatic structural \`==\`, \`toString\`,
+// Map/Set key support, methods, and \`trait\` conformance.
+// ============================================================
+
+import "io";
+
+// 1. Unit enums & exhaustive \`match\`
+//    Because an enum's variants are fixed, \`match\` verifies that
+//    every case is handled without needing a \`_\` fallback!
+enum Direction {
+  North,
+  South,
+  East,
+  West,
+
+  public static const origin: Direction = Direction.North;
+
+  /// Pure method using \`this\` and exhaustive \`match\`.
+  func opposite(): Direction => match this {
+    Direction.North => Direction.South,
+    Direction.South => Direction.North,
+    Direction.East => Direction.West,
+    Direction.West => Direction.East,
+  };
+
+  /// Parameterless computed property.
+  func dx: Int => match this {
+    Direction.East => 1,
+    Direction.West => -1,
+    Direction.North | Direction.South => 0,
+  };
+
+  func dy: Int => match this {
+    Direction.North => 1,
+    Direction.South => -1,
+    Direction.East | Direction.West => 0,
+  };
+}
+
+let heading = Direction.origin;
+println("heading  = " + heading + " -> step (" + heading.dx + ", " + heading.dy + ")");
+println("opposite = " + heading.opposite());
+
+// Enum values work directly as Map keys and Set elements
+let counts: Map<Direction, Int> = {
+  Direction.North: 3,
+  Direction.East: 2,
+};
+println("North steps recorded = " + counts[Direction.North]);
+
+// 2. Named-field payload variants & recursive mathematical ASTs
+//    Optional fields (like \`tag: String?\`) may be omitted and default to \`None\`.
+enum Expr {
+  Zero,
+  Lit { value: Double, tag: String? },
+  Var { name: String },
+  Binary { op: String, left: Expr, right: Expr },
+
+  public static const one: Expr = Expr.Lit { value: 1.0 };
+
+  func isZero: Boolean => this == Expr.Zero;
+}
+
+// Build the symbolic expression: (2 * x) + 1
+const twoX = Expr.Binary {
+  op: "*",
+  left: Expr.Lit { value: 2.0 },
+  right: Expr.Var { name: "x" },
+};
+const poly = Expr.Binary {
+  op: "+",
+  left: twoX,
+  right: Expr.one,
+};
+
+println("poly = " + poly);
+println("structural equality -> " + (Expr.Lit { value: 2 } == Expr.Lit { value: 2.0, tag: None }));
+println("Zero.isZero         -> " + Expr.Zero.isZero);
+
+// 3. Enums implementing traits (including \`trait Error\`)
+enum SolverStatus : Error {
+  SingularMatrix { det: Double },
+  MaxIterations { steps: Int },
+  InvalidBracket,
+
+  func message: String => match this {
+    SolverStatus.InvalidBracket => "Bracket endpoints must have opposite signs.",
+    _ => "Solver stopped: " + this.toString,
+  };
+}
+
+func checkDet(d: Double): Double throws SolverStatus {
+  if d ~= 0 {
+    throw SolverStatus.SingularMatrix { det: d };
+  }
+  return 1.0 / d;
+}
+
+let outcome = try {
+  "inv det = " + checkDet(0.0)
+} catch {
+  e: SolverStatus => "Caught SolverStatus -> " + e.message
+};
+println(outcome);
+
+// TRY IT:
+// 1. Delete the \`Direction.West\` arm in \`opposite()\` to see QED's exhaustiveness check!
+// 2. Type \`Expr.\` on a new line to inspect all variants & their named fields via autocomplete.
+`,
+  },
 ];

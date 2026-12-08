@@ -18,7 +18,7 @@ export function isOrderedNumeric(t) {
     return isNumeric(t) && !(t.kind === "Primitive" && t.name === "Complex");
 }
 function isNominal(t) {
-    return t.kind === "Struct" || t.kind === "Trait";
+    return t.kind === "Struct" || t.kind === "Trait" || t.kind === "Enum";
 }
 /**
  * Strict subtyping where runtime value representations are directly compatible
@@ -83,6 +83,7 @@ export function typeToString(t) {
         case "Matrix": return `Matrix<${typeToString(t.element)}>`;
         case "Struct": return t.name;
         case "Trait": return t.name;
+        case "Enum": return t.name;
         case "Function": {
             const th = t.throwsType ? ` throws ${typeToString(t.throwsType)}` : "";
             return `(${t.params.map(typeToString).join(", ")}) -> ${typeToString(t.returnType)}${th}`;
@@ -108,6 +109,7 @@ export function typeEquals(a, b) {
         case "Matrix": return typeEquals(a.element, b.element);
         case "Struct": return a.name === b.name;
         case "Trait": return a.name === b.name;
+        case "Enum": return a.name === b.name;
         case "Function": {
             const bf = b;
             const throwsEq = (!a.throwsType && !bf.throwsType) ||

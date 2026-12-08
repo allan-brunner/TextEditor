@@ -70,6 +70,7 @@ export var TokenType;
     TokenType["PRIVATE"] = "PRIVATE";
     TokenType["STRUCT"] = "STRUCT";
     TokenType["TRAIT"] = "TRAIT";
+    TokenType["ENUM"] = "ENUM";
     TokenType["MUTATING"] = "MUTATING";
     TokenType["STATIC"] = "STATIC";
     TokenType["WITH"] = "WITH";
@@ -134,6 +135,7 @@ export const KEYWORDS = new Map(Object.entries({
     private: TokenType.PRIVATE,
     struct: TokenType.STRUCT,
     trait: TokenType.TRAIT,
+    enum: TokenType.ENUM,
     mutating: TokenType.MUTATING,
     static: TokenType.STATIC,
     with: TokenType.WITH,

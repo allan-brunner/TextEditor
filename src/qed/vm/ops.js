@@ -177,6 +177,12 @@ export function cloneValue(v) {
         }
         case "BoundMethod":
             return { kind: "BoundMethod", receiver: cloneValue(v.receiver), method: v.method };
+        case "EnumValue": {
+            const fields = new Map();
+            for (const [k, val] of v.fields)
+                fields.set(k, cloneValue(val));
+            return { kind: "EnumValue", enumType: v.enumType, variant: v.variant, fields };
+        }
         default:
             return v;
     }
@@ -234,6 +240,16 @@ export function valueToString(v, seen = new Set()) {
             return `<struct ${v.struct.name}>`;
         case "Trait":
             return `<trait ${v.name}>`;
+        case "Enum":
+            return `<enum ${v.enumType.name}>`;
+        case "EnumValue": {
+            if (v.fields.size === 0)
+                return `${v.enumType.name}.${v.variant}`;
+            const fields = [...v.fields.entries()]
+                .map(([k, val]) => `${k}: ${valueToString(val, seen)}`)
+                .join(", ");
+            return `${v.enumType.name}.${v.variant} { ${fields} }`;
+        }
         case "Instance": {
             if (v.struct.traits.has("Error")) {
                 const msg = v.fields.get("message");
@@ -282,6 +298,13 @@ export function valueKey(v) {
                 .map(([k, val]) => `${k}=${valueKey(val)}`)
                 .join(",");
             return `I:${v.struct.name}{${entries}}`;
+        }
+        case "EnumValue": {
+            const entries = [...v.fields.entries()]
+                .sort(([a], [b]) => a.localeCompare(b))
+                .map(([k, val]) => `${k}=${valueKey(val)}`)
+                .join(",");
+            return `E:${v.enumType.name}.${v.variant}{${entries}}`;
         }
         default:
             return `${v.kind}:${valueToString(v)}`;
@@ -352,6 +375,18 @@ export function valuesEqual(a, b) {
                 return false;
             for (const [k, val] of a.fields) {
                 const other = bi.fields.get(k);
+                if (!other || !valuesEqual(val, other))
+                    return false;
+            }
+            return true;
+        }
+        case "EnumValue": {
+            const be = b;
+            if (a.enumType !== be.enumType || a.variant !== be.variant || a.fields.size !== be.fields.size) {
+                return false;
+            }
+            for (const [k, val] of a.fields) {
+                const other = be.fields.get(k);
                 if (!other || !valuesEqual(val, other))
                     return false;
             }

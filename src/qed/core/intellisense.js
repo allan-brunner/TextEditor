@@ -10,6 +10,7 @@ const KEYWORD_DOCS = [
     ["func", "Declares a function or struct method."],
     ["struct", "Declares a value-semantic struct type."],
     ["trait", "Declares an interface/trait contract implemented by structs."],
+    ["enum", "Declares a closed tagged union type with unit and named-field variants."],
     ["mutating", "Marks a struct method allowed to mutate `this` in place."],
     ["static", "Marks a struct-level constant, field, or method."],
     ["with", "Creates a modified copy of a struct (`p with { x: 10 }`)."],
@@ -170,6 +171,22 @@ function buildMemberItems(objType, checker, currentStruct) {
             }
         }
     }
+    if (objType.kind === "Enum") {
+        for (const [name, overloads] of checker.getEnumMethods(objType.name, currentStruct)) {
+            seen.add(name);
+            for (const m of overloads) {
+                const vis = m.visibility === "public" ? "" : `${m.visibility} `;
+                items.push({
+                    label: name,
+                    kind: "method",
+                    detail: `${vis}${formatOverloadDetail(m)}`,
+                    doc: m.doc,
+                    insertText: name,
+                    sortPriority: 1,
+                });
+            }
+        }
+    }
     for (const builtin of getBuiltinMembers(objType)) {
         if (seen.has(builtin.name))
             continue;
@@ -219,6 +236,54 @@ function buildStaticMemberItems(structName, checker, currentStruct) {
     }
     return items;
 }
+function buildEnumMemberItems(enumName, checker, currentOwner) {
+    const items = [];
+    const en = checker.getEnums().get(enumName);
+    if (!en)
+        return items;
+    for (const [name, v] of en.variants) {
+        const fieldList = [...v.fields.entries()]
+            .map(([fn, info]) => `${fn}: ${typeToString(info.type)}`)
+            .join(", ");
+        items.push({
+            label: name,
+            kind: "field",
+            detail: v.hasFields ? `{ ${fieldList} }` : en.name,
+            doc: v.doc,
+            insertText: name,
+            sortPriority: 0,
+        });
+    }
+    for (const [name, field] of en.staticFields) {
+        if (!checker.isMemberAccessible(field.getVisibility, en.name, currentOwner))
+            continue;
+        const vis = field.getVisibility === "public" ? "" : `${field.getVisibility} `;
+        items.push({
+            label: name,
+            kind: "field",
+            detail: `${vis}static ${typeToString(field.type)}`,
+            doc: field.doc,
+            insertText: name,
+            sortPriority: 1,
+        });
+    }
+    for (const [name, overloads] of en.staticMethods) {
+        for (const m of overloads) {
+            if (!checker.isMemberAccessible(m.visibility, en.name, currentOwner))
+                continue;
+            const vis = m.visibility === "public" ? "" : `${m.visibility} `;
+            items.push({
+                label: name,
+                kind: "method",
+                detail: `${vis}static ${formatOverloadDetail(m)}`,
+                doc: m.doc,
+                insertText: name,
+                sortPriority: 2,
+            });
+        }
+    }
+    return items;
+}
 function buildTypeItems(checker, allowVoid) {
     const items = [];
     for (const [name, doc] of BUILTIN_TYPE_DOCS) {
@@ -251,6 +316,16 @@ function buildTypeItems(checker, allowVoid) {
             kind: "trait",
             detail: tr.parents.length > 0 ? `trait : ${tr.parents.join(", ")}` : "trait",
             doc: tr.doc,
+            insertText: name,
+            sortPriority: 0,
+        });
+    }
+    for (const [name, en] of checker.getEnums()) {
+        items.push({
+            label: name,
+            kind: "enum",
+            detail: en.directTraits.length > 0 ? `enum : ${en.directTraits.join(", ")}` : "enum",
+            doc: en.doc,
             insertText: name,
             sortPriority: 0,
         });
@@ -299,6 +374,16 @@ function buildIdentifierItems(symbols, checker, ctx) {
             kind: "trait",
             detail: tr.parents.length > 0 ? `trait : ${tr.parents.join(", ")}` : "trait",
             doc: tr.doc,
+            insertText: name,
+            sortPriority: 1,
+        });
+    }
+    for (const [name, en] of checker.getEnums()) {
+        items.push({
+            label: name,
+            kind: "enum",
+            detail: en.directTraits.length > 0 ? `enum : ${en.directTraits.join(", ")}` : "enum",
+            doc: en.doc,
             insertText: name,
             sortPriority: 1,
         });
@@ -461,6 +546,13 @@ export function getCompletions(source, line, col, options = {}) {
                     replaceStartCol,
                     replaceEndCol: safeCol,
                     triggerKind: "type",
+                };
+            case "enumMember":
+                return {
+                    items: filterAndSort(buildEnumMemberItems(probe.enumName, checker, probe.currentOwner), prefix),
+                    replaceStartCol,
+                    replaceEndCol: safeCol,
+                    triggerKind: "member",
                 };
             case "identifier":
                 return {

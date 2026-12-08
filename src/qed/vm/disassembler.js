@@ -14,6 +14,7 @@ export function formatConstant(v) {
         case "NativeFunc": return `<native ${v.name}>`;
         case "Struct": return `<struct ${v.struct.name}>`;
         case "Trait": return `<trait ${v.name}>`;
+        case "Enum": return `<enum ${v.enumType.name}>`;
         default: return `<${v.kind}>`;
     }
 }

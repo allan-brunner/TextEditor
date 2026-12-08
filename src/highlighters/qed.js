@@ -9,6 +9,7 @@ export class QedHighlighter extends Highlighter {
       "private",
       "struct",
       "trait",
+      "enum",
       "mutating",
       "static",
       "func",

@@ -20,6 +20,7 @@ export class Parser {
     tokens;
     current = 0;
     allowLambda = true;
+    allowBraceInit = true;
     constructor(tokens) {
         this.tokens = tokens;
     }
@@ -38,6 +39,16 @@ export class Parser {
         }
         finally {
             this.allowLambda = prev;
+        }
+    }
+    withBraceInitAllowed(allowed, fn) {
+        const prev = this.allowBraceInit;
+        this.allowBraceInit = allowed;
+        try {
+            return fn();
+        }
+        finally {
+            this.allowBraceInit = prev;
         }
     }
     previous() {
@@ -157,6 +168,9 @@ export class Parser {
         }
         if (this.match(TokenType.TRAIT)) {
             return this.parseTraitDecl();
+        }
+        if (this.match(TokenType.ENUM)) {
+            return this.parseEnumDecl();
         }
         if (this.match(TokenType.FUNC)) {
             return this.parseFuncDecl();
@@ -441,6 +455,60 @@ export class Parser {
             ...(opts?.isStatic ? { isStatic: opts.isStatic } : {}),
         };
     }
+    parseEnumDecl() {
+        const docComment = this.previous().docComment;
+        const identifier = this.consume(TokenType.IDENT, "Expected identifier after 'enum'.");
+        const traits = [];
+        if (this.match(TokenType.COLON)) {
+            do {
+                traits.push(this.consume(TokenType.IDENT, "Expected trait name after ':'."));
+            } while (this.match(TokenType.COMMA));
+        }
+        this.consume(TokenType.LEFT_BRACE, "Expected '{' after enum declaration.");
+        const variants = [];
+        const members = [];
+        while (!this.check(TokenType.RIGHT_BRACE) && !this.isAtEnd()) {
+            if (this.check(TokenType.IDENT)) {
+                const name = this.advance();
+                const vDoc = name.docComment;
+                const fields = [];
+                const hasFields = this.match(TokenType.LEFT_BRACE);
+                if (hasFields) {
+                    while (!this.check(TokenType.RIGHT_BRACE) && !this.isAtEnd()) {
+                        const fName = this.consume(TokenType.IDENT, "Expected field name in enum variant.");
+                        this.consume(TokenType.COLON, "Expected ':' and type after enum variant field name.");
+                        const typeAnnotation = this.parseType();
+                        fields.push({ name: fName, typeAnnotation });
+                        if (!this.match(TokenType.COMMA))
+                            break;
+                    }
+                    this.consume(TokenType.RIGHT_BRACE, "Expected '}' after enum variant fields.");
+                    if (fields.length === 0) {
+                        throw new ParseError(`Enum variant '${name.lexeme}' has empty '{}'; omit braces for a unit variant.`, name);
+                    }
+                }
+                variants.push({ docComment: vDoc, name, fields, hasFields });
+                if (!this.match(TokenType.COMMA) && this.check(TokenType.IDENT)) {
+                    throw new ParseError("Expected ',' between enum variants.", this.peek());
+                }
+            }
+            else {
+                const member = this.parseMemberDecl();
+                if (member.kind === "VarDecl" && !member.isStatic) {
+                    throw new ParseError("Enums cannot declare instance fields; put data in variants or mark the field 'static'.", member.name);
+                }
+                if (member.kind === "FuncDecl" && member.isMutating) {
+                    throw new ParseError("Enum methods cannot be marked 'mutating'.", member.identifier);
+                }
+                if (member.kind === "FuncDecl" && member.identifier.lexeme === "init") {
+                    throw new ParseError("Enums cannot declare 'init' constructors.", member.identifier);
+                }
+                members.push(member);
+            }
+        }
+        this.consume(TokenType.RIGHT_BRACE, "Expected '}' after enum body.");
+        return { kind: "EnumDecl", identifier, traits, variants, members, docComment };
+    }
     matchPrimitiveTypeToken() {
         return this.match(TokenType.TYPE_BIGINT, TokenType.TYPE_INT, TokenType.TYPE_FLOAT, TokenType.TYPE_DOUBLE, TokenType.TYPE_COMPLEX, TokenType.TYPE_BOOLEAN, TokenType.TYPE_STRING, TokenType.TYPE_VOID);
     }
@@ -500,6 +568,7 @@ export class Parser {
             this.check(TokenType.FUNC) ||
             this.check(TokenType.STRUCT) ||
             this.check(TokenType.TRAIT) ||
+            this.check(TokenType.ENUM) ||
             this.check(TokenType.IMPORT) ||
             this.check(TokenType.RETURN) ||
             this.check(TokenType.BREAK) ||
@@ -577,7 +646,7 @@ export class Parser {
     }
     parseBlock() {
         const token = this.previous();
-        return this.withLambdaAllowed(true, () => this.parseBlockBody(token));
+        return this.withBraceInitAllowed(true, () => this.withLambdaAllowed(true, () => this.parseBlockBody(token)));
     }
     parseExpression() {
         return this.parseAssignment();
@@ -891,7 +960,7 @@ export class Parser {
                 const token = this.previous();
                 let params = [];
                 if (!this.check(TokenType.RIGHT_PAREN)) {
-                    params = this.withLambdaAllowed(true, () => this.parseExprWhile(() => this.parseExpression(), TokenType.COMMA));
+                    params = this.withBraceInitAllowed(true, () => this.withLambdaAllowed(true, () => this.parseExprWhile(() => this.parseExpression(), TokenType.COMMA)));
                 }
                 this.consume(TokenType.RIGHT_PAREN, "Expected ')' after arguments.");
                 expr = { kind: "FunctionCall", object: expr, args: params, token };
@@ -915,7 +984,7 @@ export class Parser {
                         expr = { kind: "Slicing", object: expr, start: first, end, token };
                     }
                     else {
-                        const indexes = this.withLambdaAllowed(true, () => this.parseExprWhile(() => this.parseExpression(), TokenType.COMMA, first));
+                        const indexes = this.withBraceInitAllowed(true, () => this.withLambdaAllowed(true, () => this.parseExprWhile(() => this.parseExpression(), TokenType.COMMA, first)));
                         this.consume(TokenType.RIGHT_BRACKET, "Expected ']' after index.");
                         expr = { kind: "Index", object: expr, indexes, token };
                     }
@@ -928,7 +997,7 @@ export class Parser {
                 while (!this.check(TokenType.RIGHT_BRACE) && !this.isAtEnd()) {
                     const name = this.consume(TokenType.IDENT, "Expected field name in 'with' update.");
                     this.consume(TokenType.COLON, "Expected ':' after field name in 'with' update.");
-                    const value = this.withLambdaAllowed(true, () => this.parseExpression());
+                    const value = this.withBraceInitAllowed(true, () => this.withLambdaAllowed(true, () => this.parseExpression()));
                     updates.push({ name, value });
                     if (!this.match(TokenType.COMMA))
                         break;
@@ -938,6 +1007,23 @@ export class Parser {
                     throw new ParseError("'with' expression must update at least one field.", token);
                 }
                 expr = { kind: "WithExpr", target: expr, updates, token };
+            }
+            else if (this.allowBraceInit &&
+                expr.kind === "MemberAccess" &&
+                expr.object.kind === "Identifier" &&
+                this.match(TokenType.LEFT_BRACE)) {
+                const token = this.previous();
+                const fields = [];
+                while (!this.check(TokenType.RIGHT_BRACE) && !this.isAtEnd()) {
+                    const name = this.consume(TokenType.IDENT, "Expected field name in enum variant literal.");
+                    this.consume(TokenType.COLON, "Expected ':' after field name in enum variant literal.");
+                    const value = this.withLambdaAllowed(true, () => this.withBraceInitAllowed(true, () => this.parseExpression()));
+                    fields.push({ name, value });
+                    if (!this.match(TokenType.COMMA))
+                        break;
+                }
+                this.consume(TokenType.RIGHT_BRACE, "Expected '}' after enum variant fields.");
+                expr = { kind: "EnumInit", enumName: expr.object.token, variant: expr.name, fields, token };
             }
             else {
                 break;
@@ -956,7 +1042,7 @@ export class Parser {
     }
     parseIfExpr() {
         const token = this.previous();
-        const condition = this.withLambdaAllowed(false, () => this.parseExpression());
+        const condition = this.withBraceInitAllowed(false, () => this.withLambdaAllowed(false, () => this.parseExpression()));
         let success;
         if (this.match(TokenType.LEFT_BRACE)) {
             success = this.parseBlock();
@@ -985,7 +1071,12 @@ export class Parser {
             const operator = this.previous();
             return { kind: "Unary", operator, operand: this.withLambdaAllowed(false, () => this.parsePrimary()) };
         }
-        return this.parsePrimary();
+        let pat = this.parsePrimary();
+        while (this.match(TokenType.DOT)) {
+            const name = this.consume(TokenType.IDENT, "Expected variant or member name after '.'.");
+            pat = { kind: "MemberAccess", object: pat, name };
+        }
+        return pat;
     }
     parseMatchArm() {
         const patterns = this.parseExprWhile(() => this.parseMatchPattern(), TokenType.PIPE);
@@ -1130,7 +1221,7 @@ export class Parser {
             return { kind: "ThisExpr", token };
         }
         if (this.match(TokenType.LEFT_PAREN)) {
-            const expr = this.withLambdaAllowed(true, () => this.parseExpression());
+            const expr = this.withBraceInitAllowed(true, () => this.withLambdaAllowed(true, () => this.parseExpression()));
             this.consume(TokenType.RIGHT_PAREN, "Expected ')' after expression.");
             return { kind: "Grouping", expr };
         }
@@ -1139,7 +1230,7 @@ export class Parser {
         }
         if (this.match(TokenType.WHILE)) {
             const token = this.previous();
-            const condition = this.withLambdaAllowed(false, () => this.parseExpression());
+            const condition = this.withBraceInitAllowed(false, () => this.withLambdaAllowed(false, () => this.parseExpression()));
             let block;
             if (this.match(TokenType.LEFT_BRACE)) {
                 block = this.parseBlock();
@@ -1159,7 +1250,7 @@ export class Parser {
             }
             const identifier = this.previous();
             this.consume(TokenType.IN, "Expected 'in' after identifier in for expression.");
-            const expr = this.withLambdaAllowed(false, () => this.parseExpression());
+            const expr = this.withBraceInitAllowed(false, () => this.withLambdaAllowed(false, () => this.parseExpression()));
             let block;
             if (this.match(TokenType.LEFT_BRACE)) {
                 block = this.parseBlock();
@@ -1173,7 +1264,7 @@ export class Parser {
         }
         if (this.match(TokenType.MATCH)) {
             const token = this.previous();
-            const expr = this.parseExpression();
+            const expr = this.withBraceInitAllowed(false, () => this.parseExpression());
             this.consume(TokenType.LEFT_BRACE, "Expected '{' for match.");
             const arms = [];
             while (!this.check(TokenType.RIGHT_BRACE) && !this.isAtEnd()) {
@@ -1200,7 +1291,7 @@ export class Parser {
                     return { kind: "ListDynamicLit", start: first, end: last, inclusive, step, token };
                 }
                 else {
-                    elements = this.withLambdaAllowed(true, () => this.parseExprWhile(() => this.parseExpression(), TokenType.COMMA, first));
+                    elements = this.withBraceInitAllowed(true, () => this.withLambdaAllowed(true, () => this.parseExprWhile(() => this.parseExpression(), TokenType.COMMA, first)));
                 }
                 this.consume(TokenType.RIGHT_BRACKET, "Expected ']' after list.");
             }
@@ -1237,13 +1328,15 @@ export class Parser {
                 return { kind: "Block", statements: [], token };
             }
             if (this.isStatementStart()) {
-                return this.withLambdaAllowed(true, () => this.parseBlockBody(token));
+                return this.withBraceInitAllowed(true, () => this.withLambdaAllowed(true, () => this.parseBlockBody(token)));
             }
-            const first = this.withLambdaAllowed(true, () => this.parseExpression());
+            const first = this.withBraceInitAllowed(true, () => this.withLambdaAllowed(true, () => this.parseExpression()));
             if (this.match(TokenType.COLON)) {
                 const firstValue = this.withLambdaAllowed(true, () => this.parseExpression());
                 const entries = [{ key: first, value: firstValue }];
                 while (this.match(TokenType.COMMA)) {
+                    if (this.check(TokenType.RIGHT_BRACE))
+                        break;
                     entries.push(this.withLambdaAllowed(true, () => this.parseMapEntries()));
                 }
                 this.consume(TokenType.RIGHT_BRACE, "Expected '}' after map.");
@@ -1252,6 +1345,8 @@ export class Parser {
             else if (this.check(TokenType.COMMA) || this.check(TokenType.RIGHT_BRACE)) {
                 const elements = [first];
                 while (this.match(TokenType.COMMA)) {
+                    if (this.check(TokenType.RIGHT_BRACE))
+                        break;
                     elements.push(this.withLambdaAllowed(true, () => this.parseExpression()));
                 }
                 this.consume(TokenType.RIGHT_BRACE, "Expected '}' after set.");
@@ -1260,7 +1355,7 @@ export class Parser {
             else {
                 const hasSemicolon = this.match(TokenType.SEMICOLON);
                 const firstStmt = { kind: "ExprStmt", expr: first, hasSemicolon };
-                return this.withLambdaAllowed(true, () => this.parseBlockBody(token, firstStmt));
+                return this.withBraceInitAllowed(true, () => this.withLambdaAllowed(true, () => this.parseBlockBody(token, firstStmt)));
             }
         }
         const tok = this.peek();
