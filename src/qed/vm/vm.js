@@ -21,6 +21,7 @@ export class VM {
     handlers = [];
     onPlot;
     readFile;
+    writeFile;
     steps = 0;
     invokeBound = (callee, args, loc) => this.invokeCallback(callee, args, loc);
     constructor(options = {}) {
@@ -29,6 +30,7 @@ export class VM {
         this.maxCallDepth = options.maxCallDepth ?? 1024;
         this.onPlot = options.onPlot;
         this.readFile = options.readFile;
+        this.writeFile = options.writeFile;
         registerCollectionConstructors(this.globals);
         registerBuiltinErrors(this.globals);
     }
@@ -677,7 +679,7 @@ export class VM {
                     }
                     case OpCode.IMPORT_BUILTIN: {
                         const modName = readStringConst();
-                        loadBuiltinModule(modName, this.globals, this.stdout, loc, this.invokeBound, this.onPlot, this.readFile);
+                        loadBuiltinModule(modName, this.globals, this.stdout, loc, this.invokeBound, this.onPlot, this.readFile, this.writeFile);
                         break;
                     }
                     case OpCode.RETURN: {

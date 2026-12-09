@@ -886,6 +886,10 @@ export class Editor {
           this.appendConsoleStdout(msg.text);
           break;
 
+        case "file_write":
+          this.applyWrittenFile(msg.path, msg.content);
+          break;
+
         case "diagnostics":
           this.diagnostics = msg.diagnostics;
           for (const d of msg.diagnostics) {
@@ -952,6 +956,48 @@ export class Editor {
     };
 
     worker.postMessage({ entryFile: file, files });
+  }
+
+  applyWrittenFile(filePath, content) {
+    const id = String(filePath).trim().replace(/^\.\//, "");
+    if (!id) return;
+
+    let doc = this.documents.get(id);
+    const isNew = !doc;
+
+    if (isNew) {
+      doc = new TextDocument(id, content);
+      this.documents.set(id, doc);
+    } else {
+      doc.history.record(doc.getStateSnapshot(), false);
+      doc.setText(content);
+      doc.inSelection = false;
+      doc.setCursor(doc.cursor.line, doc.cursor.col);
+      if (doc === this.activeDoc) {
+        this.syncMetadataAndStates(0);
+      }
+    }
+
+    saveDocument({
+      id,
+      text: doc.getText(),
+      updatedAt: Date.now(),
+    });
+
+    if (isNew) {
+      this.logToConsole(
+        `Created file "${id}" (click to open).`,
+        "info",
+        { file: id, line: 1, column: 1 },
+        false,
+      );
+    }
+
+    if (doc === this.activeDoc || id.endsWith(".qed")) {
+      this.analyzeActiveDocument();
+    }
+
+    this.render();
   }
 
   resetPlotView() {

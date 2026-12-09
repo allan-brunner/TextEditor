@@ -157,7 +157,7 @@ export class TextDocument {
     }
 
     setText(text) {
-        const cleanLines = text.replace(/\r\n?/g, "").split("\n").map(s => this._createLine(s));
+        const cleanLines = text.replace(/\r\n?/g, "\n").split("\n").map(s => this._createLine(s));
         this.lines = [this._createBloc(cleanLines.length ? cleanLines : [this._createLine("")])];
         this._reshapeBlocs();
     }

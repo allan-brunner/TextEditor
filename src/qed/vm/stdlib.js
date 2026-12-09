@@ -56,6 +56,75 @@ function splitLines(text) {
         elements: trimmedEnd.split("\n").map((line) => V.str(line)),
     };
 }
+function oneOfKind(kind = "Double") {
+    switch (kind) {
+        case "Int": return V.int(1);
+        case "BigInt": return V.bigint(1n);
+        case "Float": return V.float(1);
+        case "Double": return V.double(1);
+        case "Complex": return V.complex(1, 0);
+    }
+}
+function isPrimeInt(n) {
+    if (n < 2)
+        return false;
+    if (n === 2 || n === 3)
+        return true;
+    if (n % 2 === 0 || n % 3 === 0)
+        return false;
+    for (let i = 5; i * i <= n; i += 6) {
+        if (n % i === 0 || n % (i + 2) === 0)
+            return false;
+    }
+    return true;
+}
+function realVecArg(v, fnName, loc) {
+    if (!v || v.kind !== "Vector") {
+        throw new RuntimeError(`${fnName} expects a Vector argument.`, loc, "ValueError");
+    }
+    if (v.data.some((el) => el.kind === "Complex")) {
+        throw new RuntimeError(`${fnName} supports real vectors only.`, loc, "MathError");
+    }
+    return v.data.map((el) => asNumber(el));
+}
+function matrixRankReal(mat, loc) {
+    if (mat.data.some((el) => el.kind === "Complex")) {
+        throw new RuntimeError("rank currently supports real matrices only.", loc, "MathError");
+    }
+    const rows = mat.rows;
+    const cols = mat.cols;
+    const a = Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => asNumber(mat.data[r * cols + c])));
+    let maxAbs = 0;
+    for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+            const v = Math.abs(a[r][c]);
+            if (v > maxAbs)
+                maxAbs = v;
+        }
+    }
+    if (maxAbs === 0)
+        return 0;
+    const tol = 1e-10 * Math.max(rows, cols) * maxAbs;
+    let rank = 0;
+    for (let col = 0; col < cols && rank < rows; col++) {
+        let pivot = rank;
+        for (let r = rank + 1; r < rows; r++) {
+            if (Math.abs(a[r][col]) > Math.abs(a[pivot][col]))
+                pivot = r;
+        }
+        if (Math.abs(a[pivot][col]) <= tol)
+            continue;
+        [a[rank], a[pivot]] = [a[pivot], a[rank]];
+        const pv = a[rank][col];
+        for (let r = rank + 1; r < rows; r++) {
+            const f = a[r][col] / pv;
+            for (let c = col; c < cols; c++)
+                a[r][c] -= f * a[rank][c];
+        }
+        rank++;
+    }
+    return rank;
+}
 export function registerCollectionConstructors(globals) {
     globals.set("List", native("List", (args, callLoc) => ({
         kind: "List",
@@ -137,7 +206,7 @@ export function registerBuiltinErrors(globals) {
         globals.set(name, { kind: "Struct", struct });
     }
 }
-export function loadBuiltinModule(name, globals, stdout, loc, invoke, onPlot, readFile) {
+export function loadBuiltinModule(name, globals, stdout, loc, invoke, onPlot, readFile, writeFile) {
     switch (name) {
         case "io": {
             const readText = (pathVal, callLoc) => {
@@ -174,6 +243,22 @@ export function loadBuiltinModule(name, globals, stdout, loc, invoke, onPlot, re
                     return V.bool(false);
                 }
             }));
+            const writeText = (pathVal, textVal, append, callLoc) => {
+                const filePath = strArg(pathVal, callLoc);
+                const text = strArg(textVal, callLoc);
+                if (!writeFile) {
+                    throw new RuntimeError("File writing is not available in this environment.", callLoc, "ValueError");
+                }
+                try {
+                    writeFile(filePath, text, append);
+                }
+                catch (err) {
+                    const msg = err instanceof Error ? err.message : String(err);
+                    throw new RuntimeError(`Failed to write '${filePath}': ${msg}`, callLoc, "ValueError");
+                }
+            };
+            globals.set("writeFile", native("writeFile", (args, callLoc) => { writeText(args[0], args[1], false, callLoc); return V.void; }));
+            globals.set("appendFile", native("appendFile", (args, callLoc) => { writeText(args[0], args[1], true, callLoc); return V.void; }));
             return;
         }
         case "math": {
@@ -191,10 +276,22 @@ export function loadBuiltinModule(name, globals, stdout, loc, invoke, onPlot, re
             globals.set("asin", u1("asin", Math.asin));
             globals.set("acos", u1("acos", Math.acos));
             globals.set("atan", u1("atan", Math.atan));
+            globals.set("atan2", native("atan2", (args, callLoc) => V.double(Math.atan2(numArg(args[0], callLoc), numArg(args[1], callLoc)))));
+            globals.set("sinh", u1("sinh", Math.sinh));
+            globals.set("cosh", u1("cosh", Math.cosh));
+            globals.set("tanh", u1("tanh", Math.tanh));
             globals.set("exp", u1("exp", Math.exp));
             globals.set("ln", u1("ln", Math.log));
             globals.set("log10", u1("log10", Math.log10));
-            globals.set("atan2", native("atan2", (args, callLoc) => V.double(Math.atan2(numArg(args[0], callLoc), numArg(args[1], callLoc)))));
+            globals.set("log2", u1("log2", Math.log2));
+            globals.set("log", native("log", (args, callLoc) => {
+                const x = numArg(args[0], callLoc);
+                const base = numArg(args[1], callLoc);
+                if (x <= 0 || base <= 0 || base === 1) {
+                    throw new RuntimeError(`Invalid arguments to log(${x}, ${base}).`, callLoc, "MathError");
+                }
+                return V.double(Math.log(x) / Math.log(base));
+            }));
             globals.set("min", native("min", (args, callLoc) => V.double(Math.min(numArg(args[0], callLoc), numArg(args[1], callLoc)))));
             globals.set("max", native("max", (args, callLoc) => V.double(Math.max(numArg(args[0], callLoc), numArg(args[1], callLoc)))));
             globals.set("floor", native("floor", (args, callLoc) => V.int(Math.floor(numArg(args[0], callLoc)))));
@@ -208,6 +305,45 @@ export function loadBuiltinModule(name, globals, stdout, loc, invoke, onPlot, re
                     return V.int(0);
                 return V.int((a / gcdInt(a, b)) * b);
             }));
+            globals.set("hypot", native("hypot", (args, callLoc) => V.double(Math.hypot(numArg(args[0], callLoc), numArg(args[1], callLoc)))));
+            globals.set("clamp", native("clamp", (args, callLoc) => {
+                const x = numArg(args[0], callLoc);
+                const lo = numArg(args[1], callLoc);
+                const hi = numArg(args[2], callLoc);
+                if (lo > hi)
+                    throw new RuntimeError(`clamp bounds invalid: ${lo} > ${hi}.`, callLoc, "ValueError");
+                return V.double(Math.min(Math.max(x, lo), hi));
+            }));
+            globals.set("sign", native("sign", (args, callLoc) => {
+                const x = numArg(args[0], callLoc);
+                return V.int(x > 0 ? 1 : x < 0 ? -1 : 0);
+            }));
+            globals.set("comb", native("comb", (args, callLoc) => {
+                const n = intArg(args[0], callLoc);
+                const k = intArg(args[1], callLoc);
+                if (n < 0 || k < 0)
+                    throw new RuntimeError("comb requires non-negative integers.", callLoc, "MathError");
+                if (k > n)
+                    return V.int(0);
+                const r = Math.min(k, n - k);
+                let acc = 1;
+                for (let i = 1; i <= r; i++)
+                    acc = (acc * (n - r + i)) / i;
+                return V.int(Math.round(acc));
+            }));
+            globals.set("perm", native("perm", (args, callLoc) => {
+                const n = intArg(args[0], callLoc);
+                const k = intArg(args[1], callLoc);
+                if (n < 0 || k < 0)
+                    throw new RuntimeError("perm requires non-negative integers.", callLoc, "MathError");
+                if (k > n)
+                    return V.int(0);
+                let acc = 1;
+                for (let i = 0; i < k; i++)
+                    acc *= n - i;
+                return V.int(acc);
+            }));
+            globals.set("isPrime", native("isPrime", (args, callLoc) => V.bool(isPrimeInt(intArg(args[0], callLoc)))));
             return;
         }
         case "linalg":
@@ -259,6 +395,56 @@ export function loadBuiltinModule(name, globals, stdout, loc, invoke, onPlot, re
                 const x = solveLinearReal(A, b, callLoc);
                 return { kind: "Vector", data: x.map((v) => V.double(v)), elemKind: "Double" };
             }));
+            globals.set("linspace", native("linspace", (args, callLoc) => {
+                const start = numArg(args[0], callLoc);
+                const end = numArg(args[1], callLoc);
+                const n = intArg(args[2], callLoc);
+                if (n < 0)
+                    throw new RuntimeError(`linspace count cannot be negative, got ${n}.`, callLoc, "ValueError");
+                if (n === 0)
+                    return { kind: "Vector", data: [], elemKind: "Double" };
+                if (n === 1)
+                    return { kind: "Vector", data: [V.double(start)], elemKind: "Double" };
+                const data = new Array(n);
+                const step = (end - start) / (n - 1);
+                for (let i = 0; i < n - 1; i++)
+                    data[i] = V.double(start + i * step);
+                data[n - 1] = V.double(end);
+                return { kind: "Vector", data, elemKind: "Double" };
+            }));
+            globals.set("diag", native("diag", (args, callLoc) => {
+                const v = args[0];
+                if (!v || v.kind !== "Vector")
+                    throw new RuntimeError("diag expects a Vector argument.", callLoc, "ValueError");
+                const n = v.data.length;
+                if (n === 0)
+                    throw new RuntimeError("Cannot construct a 0x0 diagonal matrix from an empty vector.", callLoc, "MathError");
+                const data = new Array(n * n);
+                for (let r = 0; r < n; r++) {
+                    for (let c = 0; c < n; c++)
+                        data[r * n + c] = r === c ? V.double(asNumber(v.data[r])) : V.double(0);
+                }
+                return { kind: "Matrix", rows: n, cols: n, data };
+            }));
+            globals.set("outer", native("outer", (args, callLoc) => {
+                const u = realVecArg(args[0], "outer", callLoc);
+                const v = realVecArg(args[1], "outer", callLoc);
+                if (u.length === 0 || v.length === 0) {
+                    throw new RuntimeError("outer product requires non-empty vectors.", callLoc, "MathError");
+                }
+                const data = new Array(u.length * v.length);
+                for (let r = 0; r < u.length; r++) {
+                    for (let c = 0; c < v.length; c++)
+                        data[r * v.length + c] = V.double(u[r] * v[c]);
+                }
+                return { kind: "Matrix", rows: u.length, cols: v.length, data };
+            }));
+            globals.set("rank", native("rank", (args, callLoc) => {
+                const mat = args[0];
+                if (!mat || mat.kind !== "Matrix")
+                    throw new RuntimeError("rank expects a Matrix argument.", callLoc, "ValueError");
+                return V.int(matrixRankReal(mat, callLoc));
+            }));
             return;
         case "analysis":
             loadAnalysisModule(globals, invoke);
@@ -266,6 +452,126 @@ export function loadBuiltinModule(name, globals, stdout, loc, invoke, onPlot, re
         case "plot":
             loadPlotModule(globals, invoke, onPlot);
             return;
+        case "stats": {
+            const meanOf = (xs, fnName, callLoc) => {
+                if (xs.length === 0)
+                    throw new RuntimeError(`${fnName} requires a non-empty vector.`, callLoc, "MathError");
+                let sum = 0;
+                for (const x of xs)
+                    sum += x;
+                return sum / xs.length;
+            };
+            const varianceOf = (xs, ddof, fnName, callLoc) => {
+                if (xs.length <= ddof) {
+                    throw new RuntimeError(`${fnName} requires at least ${ddof + 1} element(s).`, callLoc, "MathError");
+                }
+                const mu = meanOf(xs, fnName, callLoc);
+                let acc = 0;
+                for (const x of xs)
+                    acc += (x - mu) ** 2;
+                return acc / (xs.length - ddof);
+            };
+            const quantileOf = (xs, p, callLoc) => {
+                if (xs.length === 0)
+                    throw new RuntimeError("quantile requires a non-empty vector.", callLoc, "MathError");
+                if (p < 0 || p > 1 || Number.isNaN(p)) {
+                    throw new RuntimeError(`Quantile probability must be in [0, 1], got ${p}.`, callLoc, "MathError");
+                }
+                const sorted = [...xs].sort((a, b) => a - b);
+                const pos = p * (sorted.length - 1);
+                const lo = Math.floor(pos);
+                const hi = Math.ceil(pos);
+                return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+            };
+            globals.set("mean", native("mean", (args, callLoc) => V.double(meanOf(realVecArg(args[0], "mean", callLoc), "mean", callLoc))));
+            globals.set("median", native("median", (args, callLoc) => V.double(quantileOf(realVecArg(args[0], "median", callLoc), 0.5, callLoc))));
+            globals.set("variance", native("variance", (args, callLoc) => V.double(varianceOf(realVecArg(args[0], "variance", callLoc), 0, "variance", callLoc))));
+            globals.set("sampleVariance", native("sampleVariance", (args, callLoc) => V.double(varianceOf(realVecArg(args[0], "sampleVariance", callLoc), 1, "sampleVariance", callLoc))));
+            globals.set("stddev", native("stddev", (args, callLoc) => V.double(Math.sqrt(varianceOf(realVecArg(args[0], "stddev", callLoc), 0, "stddev", callLoc)))));
+            globals.set("quantile", native("quantile", (args, callLoc) => V.double(quantileOf(realVecArg(args[0], "quantile", callLoc), numArg(args[1], callLoc), callLoc))));
+            globals.set("cov", native("cov", (args, callLoc) => {
+                const u = realVecArg(args[0], "cov", callLoc);
+                const v = realVecArg(args[1], "cov", callLoc);
+                if (u.length === 0 || u.length !== v.length) {
+                    throw new RuntimeError("cov requires two non-empty vectors of equal length.", callLoc, "MathError");
+                }
+                const mu = meanOf(u, "cov", callLoc);
+                const mv = meanOf(v, "cov", callLoc);
+                let acc = 0;
+                for (let i = 0; i < u.length; i++)
+                    acc += (u[i] - mu) * (v[i] - mv);
+                return V.double(acc / u.length);
+            }));
+            globals.set("corr", native("corr", (args, callLoc) => {
+                const u = realVecArg(args[0], "corr", callLoc);
+                const v = realVecArg(args[1], "corr", callLoc);
+                if (u.length === 0 || u.length !== v.length) {
+                    throw new RuntimeError("corr requires two non-empty vectors of equal length.", callLoc, "MathError");
+                }
+                const mu = meanOf(u, "corr", callLoc);
+                const mv = meanOf(v, "corr", callLoc);
+                let covAcc = 0, varU = 0, varV = 0;
+                for (let i = 0; i < u.length; i++) {
+                    const du = u[i] - mu;
+                    const dv = v[i] - mv;
+                    covAcc += du * dv;
+                    varU += du * du;
+                    varV += dv * dv;
+                }
+                const denom = Math.sqrt(varU * varV);
+                if (denom === 0)
+                    throw new RuntimeError("Cannot compute correlation for a constant vector.", callLoc, "MathError");
+                return V.double(covAcc / denom);
+            }));
+            return;
+        }
+        case "random": {
+            let state = (Date.now() ^ 0x9e3779b9) >>> 0;
+            const nextUnit = () => {
+                state = (state + 0x6d2b79f5) >>> 0;
+                let t = Math.imul(state ^ (state >>> 15), 1 | state);
+                t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+                return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+            };
+            globals.set("seed", native("seed", (args, callLoc) => {
+                state = intArg(args[0], callLoc) >>> 0;
+                return V.void;
+            }));
+            globals.set("rand", native("rand", () => V.double(nextUnit())));
+            globals.set("randRange", native("randRange", (args, callLoc) => {
+                const lo = numArg(args[0], callLoc);
+                const hi = numArg(args[1], callLoc);
+                if (lo > hi)
+                    throw new RuntimeError(`randRange bounds invalid: ${lo} > ${hi}.`, callLoc, "ValueError");
+                return V.double(lo + nextUnit() * (hi - lo));
+            }));
+            globals.set("randInt", native("randInt", (args, callLoc) => {
+                const lo = intArg(args[0], callLoc);
+                const hi = intArg(args[1], callLoc);
+                if (lo > hi)
+                    throw new RuntimeError(`randInt bounds invalid: ${lo} > ${hi}.`, callLoc, "ValueError");
+                return V.int(lo + Math.floor(nextUnit() * (hi - lo + 1)));
+            }));
+            globals.set("randNormal", native("randNormal", (args, callLoc) => {
+                const mean = numArg(args[0], callLoc);
+                const std = numArg(args[1], callLoc);
+                if (std < 0)
+                    throw new RuntimeError(`randNormal stddev cannot be negative, got ${std}.`, callLoc, "ValueError");
+                let u1 = nextUnit();
+                while (u1 === 0)
+                    u1 = nextUnit();
+                const u2 = nextUnit();
+                const z = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+                return V.double(mean + std * z);
+            }));
+            globals.set("randVec", native("randVec", (args, callLoc) => {
+                const n = intArg(args[0], callLoc);
+                if (n < 0)
+                    throw new RuntimeError(`randVec size cannot be negative, got ${n}.`, callLoc, "ValueError");
+                return { kind: "Vector", data: Array.from({ length: n }, () => V.double(nextUnit())), elemKind: "Double" };
+            }));
+            return;
+        }
         default:
             throw new RuntimeError(`Unknown built-in module '${name}'.`, loc);
     }
@@ -378,6 +684,19 @@ export function getBuiltinProp(obj, prop, loc, invoke) {
                 return native("replace", (args, callLoc) => V.str(obj.value.split(strArg(args[0], callLoc)).join(strArg(args[1], callLoc))));
             case "indexOf":
                 return native("indexOf", (args, callLoc) => V.int(obj.value.indexOf(strArg(args[0], callLoc))));
+            case "trimStart": return V.str(obj.value.trimStart());
+            case "trimEnd": return V.str(obj.value.trimEnd());
+            case "repeat":
+                return native("repeat", (args, callLoc) => {
+                    const n = intArg(args[0], callLoc);
+                    if (n < 0)
+                        throw new RuntimeError(`String.repeat count cannot be negative, got ${n}.`, callLoc, "ValueError");
+                    return V.str(obj.value.repeat(n));
+                });
+            case "padLeft":
+                return native("padLeft", (args, callLoc) => V.str(obj.value.padStart(intArg(args[0], callLoc), strArg(args[1], callLoc))));
+            case "padRight":
+                return native("padRight", (args, callLoc) => V.str(obj.value.padEnd(intArg(args[0], callLoc), strArg(args[1], callLoc))));
         }
     }
     // Vector<T>
@@ -462,6 +781,49 @@ export function getBuiltinProp(obj, prop, loc, invoke) {
                     data: [...obj.data, args[0]],
                     elemKind: obj.elemKind,
                 }));
+            case "prod": {
+                if (obj.data.length === 0)
+                    return oneOfKind(obj.elemKind);
+                let acc = obj.data[0];
+                for (let i = 1; i < obj.data.length; i++) {
+                    acc = execBinaryScalar(OpCode.MUL, acc, obj.data[i], loc);
+                }
+                return acc;
+            }
+            case "mean": {
+                if (obj.data.length === 0)
+                    throw new RuntimeError("Cannot compute mean of an empty vector.", loc, "MathError");
+                const sumVal = getBuiltinProp(obj, "sum", loc);
+                return execBinaryScalar(OpCode.DIV, sumVal, V.double(obj.data.length), loc);
+            }
+            case "min": {
+                if (obj.data.length === 0)
+                    throw new RuntimeError("Cannot compute min of an empty vector.", loc, "ValueError");
+                let best = obj.data[0];
+                for (let i = 1; i < obj.data.length; i++) {
+                    if (compareOrdered(obj.data[i], best, loc) < 0)
+                        best = obj.data[i];
+                }
+                return best;
+            }
+            case "max": {
+                if (obj.data.length === 0)
+                    throw new RuntimeError("Cannot compute max of an empty vector.", loc, "ValueError");
+                let best = obj.data[0];
+                for (let i = 1; i < obj.data.length; i++) {
+                    if (compareOrdered(obj.data[i], best, loc) > 0)
+                        best = obj.data[i];
+                }
+                return best;
+            }
+            case "count":
+                return native("count", (args) => {
+                    let n = 0;
+                    for (const el of obj.data)
+                        if (asBoolResult(callFn(invoke, args[0], [el], loc), loc))
+                            n++;
+                    return V.int(n);
+                });
         }
     }
     // Matrix<T>
@@ -579,6 +941,47 @@ export function getBuiltinProp(obj, prop, loc, invoke) {
                     })
                         .map(cloneValue),
                 }));
+            case "join":
+                return native("join", (args, callLoc) => V.str(obj.elements.map((el) => valueToString(el)).join(strArg(args[0], callLoc))));
+            case "indexOf":
+                return native("indexOf", (args) => V.int(obj.elements.findIndex((e) => valuesEqual(e, args[0]))));
+            case "insert":
+                return native("insert", (args, callLoc) => {
+                    const idx = intArg(args[0], callLoc);
+                    if (idx < 0 || idx > obj.elements.length) {
+                        throw new RuntimeError(`Insert index ${idx} out of bounds (length ${obj.elements.length}).`, callLoc, "BoundsError");
+                    }
+                    obj.elements.splice(idx, 0, cloneValue(args[1]));
+                    return V.void;
+                });
+            case "removeAt":
+                return native("removeAt", (args, callLoc) => {
+                    const idx = intArg(args[0], callLoc);
+                    if (idx < 0 || idx >= obj.elements.length) {
+                        throw new RuntimeError(`Index ${idx} out of bounds (length ${obj.elements.length}).`, callLoc, "BoundsError");
+                    }
+                    return obj.elements.splice(idx, 1)[0];
+                });
+            case "take":
+                return native("take", (args, callLoc) => {
+                    const n = Math.max(0, intArg(args[0], callLoc));
+                    return { kind: "List", elements: obj.elements.slice(0, n).map(cloneValue) };
+                });
+            case "drop":
+                return native("drop", (args, callLoc) => {
+                    const n = Math.max(0, intArg(args[0], callLoc));
+                    return { kind: "List", elements: obj.elements.slice(n).map(cloneValue) };
+                });
+            case "count":
+                return native("count", (args) => {
+                    let n = 0;
+                    for (const el of obj.elements)
+                        if (asBoolResult(callFn(invoke, args[0], [cloneValue(el)], loc), loc))
+                            n++;
+                    return V.int(n);
+                });
+            case "clear":
+                return native("clear", () => { obj.elements.length = 0; return V.void; });
         }
     }
     // Set<T>
@@ -630,6 +1033,17 @@ export function getBuiltinProp(obj, prop, loc, invoke) {
                         callFn(invoke, args[0], [cloneValue(item)], loc);
                     return V.void;
                 });
+            case "count":
+                return native("count", (args) => {
+                    let n = 0;
+                    for (const item of obj.elements.values()) {
+                        if (asBoolResult(callFn(invoke, args[0], [cloneValue(item)], loc), loc))
+                            n++;
+                    }
+                    return V.int(n);
+                });
+            case "clear":
+                return native("clear", () => { obj.elements.clear(); return V.void; });
         }
     }
     // Deque<T>
@@ -644,6 +1058,7 @@ export function getBuiltinProp(obj, prop, loc, invoke) {
             case "popFront": return native("popFront", () => obj.elements.shift() ?? V.none);
             case "popBack": return native("popBack", () => obj.elements.pop() ?? V.none);
             case "contains": return native("contains", (args) => V.bool(obj.elements.some((e) => valuesEqual(e, args[0]))));
+            case "clear": return native("clear", () => { obj.elements.length = 0; return V.void; });
         }
     }
     // Heap<T>
@@ -655,6 +1070,7 @@ export function getBuiltinProp(obj, prop, loc, invoke) {
             case "push": return native("push", (args) => { heapPush(obj.elements, cloneValue(args[0]), loc); return V.void; });
             case "pop": return native("pop", () => heapPop(obj.elements, loc));
             case "toList": return native("toList", () => ({ kind: "List", elements: heapToSortedList(obj.elements.map(cloneValue), loc) }));
+            case "clear": return native("clear", () => { obj.elements.length = 0; return V.void; });
         }
     }
     // Map<K, V>
@@ -684,6 +1100,7 @@ export function getBuiltinProp(obj, prop, loc, invoke) {
                 });
             case "has":
                 return native("has", (args) => V.bool(obj.entries.has(valueKey(args[0]))));
+            case "clear": return native("clear", () => { obj.entries.clear(); return V.void; });
         }
     }
     throw new RuntimeError(`Property '${prop}' does not exist on '${obj.kind}'.`, loc);

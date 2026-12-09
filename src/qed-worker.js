@@ -30,6 +30,24 @@ self.onmessage = (e) => {
     lastFlush = performance.now();
   };
 
+  const dirtyFiles = new Set();
+  let lastFileFlush = performance.now();
+
+  const flushFiles = () => {
+    if (dirtyFiles.size === 0) return;
+    for (const filePath of dirtyFiles) {
+      self.postMessage({
+        type: "file_write",
+        path: filePath,
+        content: files[filePath],
+      });
+    }
+    dirtyFiles.clear();
+    lastFileFlush = performance.now();
+  };
+
+  const normalizePath = (p) => String(p).trim().replace(/^\.\//, "");
+
   const startTime = performance.now();
 
   try {
@@ -48,11 +66,21 @@ self.onmessage = (e) => {
         }
       },
       onPlot: (command) => self.postMessage({ type: "plot", command }),
-      readFile: (filePath) => files[filePath],
+      readFile: (filePath) => files[normalizePath(filePath)],
+      writeFile: (filePath, content, append) => {
+        const clean = normalizePath(filePath);
+        if (!clean) throw new Error("File path cannot be empty.");
+        files[clean] = append ? `${files[clean] ?? ""}${content}` : content;
+        dirtyFiles.add(clean);
+        if (performance.now() - lastFileFlush >= 50) {
+          flushFiles();
+        }
+      },
     });
 
     vm.run(proto);
     flushStdout();
+    flushFiles();
 
     self.postMessage({
       type: "done",
@@ -60,6 +88,7 @@ self.onmessage = (e) => {
     });
   } catch (err) {
     flushStdout();
+    flushFiles();
     if (err instanceof RuntimeError) {
       self.postMessage({
         type: "runtime_error",
