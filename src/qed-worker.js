@@ -36,10 +36,7 @@ self.onmessage = (e) => {
     const proto = new Compiler().compileProgram(
       result.ast,
       false,
-      result.exprTypes,
-      result.modules,
-      result.resolvedNames,
-      result.structTraits,
+      result
     );
 
     const vm = new VM({

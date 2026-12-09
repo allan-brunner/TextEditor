@@ -225,6 +225,8 @@ function buildStaticMemberItems(structName, checker, currentStruct) {
         });
     }
     for (const [name, overloads] of st.staticMethods) {
+        if (name.startsWith("op$"))
+            continue;
         for (const m of overloads) {
             if (!checker.isMemberAccessible(m.visibility, st.name, currentStruct))
                 continue;
@@ -273,6 +275,8 @@ function buildEnumMemberItems(enumName, checker, currentOwner) {
         });
     }
     for (const [name, overloads] of en.staticMethods) {
+        if (name.startsWith("op$"))
+            continue;
         for (const m of overloads) {
             if (!checker.isMemberAccessible(m.visibility, en.name, currentOwner))
                 continue;

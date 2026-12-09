@@ -1033,4 +1033,167 @@ println("f(4)  = " + eval(f, 4.0) + ", f'(4) = " + eval(df, 4.0));
 // 2. Delete \`Expr.Var {}\` in \`eval\` to see why guarded arms don't satisfy exhaustiveness.
 `,
   },
+  {
+    id: "13_operators_and_inout.qed",
+    badge: "13",
+    title: "Operators, Autodiff & inout",
+    subtitle: "static func +, Dual numbers & copy-in/copy-out inout",
+    content: `// ============================================================
+// 13. Operator Overloading & \`inout\` Parameters
+//   - Any \`struct\` or \`enum\` can overload operators with \`static func <op>\`.
+//   - \`inout\` parameters enable explicit, aliasing-free in-place updates
+//     using copy-in / copy-out value semantics.
+// ============================================================
+
+import "io";
+import "math";
+import "linalg";
+
+// 1. Overloaded arithmetic on a custom \`Rational\` struct
+struct Rational {
+  public private(set) let num: Int;
+  public private(set) let den: Int;
+
+  private mutating func normalize(): Void {
+    if this.den < 0 {
+      this.num = -this.num;
+      this.den = -this.den;
+    }
+    let g = gcd(this.num, this.den);
+    if g > 1 {
+      this.num = this.num div g;
+      this.den = this.den div g;
+    }
+  }
+
+  func init(n: Int) {
+    this.num = n;
+    this.den = 1;
+  }
+
+  func init(n: Int, d: Int) {
+    this.num = n;
+    this.den = d == 0 ? 1 : d;
+    this.normalize();
+  }
+
+  func toDouble: Double => this.num / this.den;
+  func format(): String =>
+    this.den == 1 ? ("" + this.num) : (this.num + "/" + this.den);
+
+  // Binary, unary, symmetric scalar, throwing, and \`~=\` operators
+  static func +(a: Rational, b: Rational): Rational =>
+    Rational(a.num * b.den + b.num * a.den, a.den * b.den);
+  static func -(a: Rational, b: Rational): Rational =>
+    Rational(a.num * b.den - b.num * a.den, a.den * b.den);
+  static func -(r: Rational): Rational => Rational(-r.num, r.den);
+  static func *(a: Rational, b: Rational): Rational =>
+    Rational(a.num * b.num, a.den * b.den);
+  static func *(k: Int, r: Rational): Rational => Rational(k * r.num, r.den);
+  static func *(r: Rational, k: Int): Rational => Rational(r.num * k, r.den);
+  static func /(a: Rational, b: Rational): Rational throws MathError {
+    if b.num == 0 { throw MathError("Rational division by zero"); }
+    return Rational(a.num * b.den, a.den * b.num);
+  }
+  static func ==(a: Rational, b: Rational): Boolean => a.num * b.den == b.num * a.den;
+  static func <(a: Rational, b: Rational): Boolean => a.num * b.den < b.num * a.den;
+  static func ~=(a: Rational, b: Rational, tol: Double): Boolean =>
+    a.toDouble ~= b.toDouble within tol;
+}
+
+const half = Rational(1, 2);
+const third = Rational(1, 3);
+
+// Unary \`-\`, implicit multiplication (\`2third\`), compound \`+=\`, and auto \`!=\`
+let expr = -half + 2third;
+let acc = half;
+acc += third;
+println("-1/2 + 2*(1/3) = " + expr.format() + ", 1/2 + 1/3 = " + acc.format());
+println("half != third? " + (half != third) + ", 1/3 ~= 333/1000 (±1e-3)? " + (third ~= Rational(333, 1000) within 1e-3));
+
+let safeDiv = try {
+  half / Rational(0)
+} catch {
+  e: MathError => {
+    println("Caught operator error: " + e.message);
+    Rational(0)
+  }
+};
+
+// 2. Exact Forward-Mode Automatic Differentiation with Dual Numbers!
+//    A dual number (a + b·ε, with ε² = 0) carries both f(x) and f'(x).
+struct Dual {
+  public const val: Double;
+  public const der: Double;
+
+  func init(val: Double, der: Double) {
+    this.val = val;
+    this.der = der;
+  }
+
+  public static func variable(x: Double): Dual => Dual(x, 1.0);
+
+  static func +(a: Dual, b: Dual): Dual => Dual(a.val + b.val, a.der + b.der);
+  static func +(a: Dual, c: Double): Dual => Dual(a.val + c, a.der);
+  static func +(c: Double, a: Dual): Dual => Dual(c + a.val, a.der);
+  static func -(a: Dual, b: Dual): Dual => Dual(a.val - b.val, a.der - b.der);
+  static func -(a: Dual): Dual => Dual(-a.val, -a.der);
+  static func *(a: Dual, b: Dual): Dual =>
+    Dual(a.val * b.val, a.der * b.val + a.val * b.der);
+  static func *(c: Double, a: Dual): Dual => Dual(c * a.val, c * a.der);
+  static func *(a: Dual, c: Double): Dual => Dual(a.val * c, a.der * c);
+  static func **(a: Dual, n: Int): Dual =>
+    Dual(a.val ** n, n * (a.val ** (n - 1)) * a.der);
+}
+
+func sinD(d: Dual): Dual => Dual(sin(d.val), cos(d.val) * d.der);
+func diffAD(f: (Dual) -> Dual, x: Double): Double => f(Dual.variable(x)).der;
+
+// Evaluate f(x) = x³ + 2x² - 5x + 1 and its exact derivative at x = 2
+const x = Dual.variable(2.0);
+const poly = x ** 3 + 2.0 * x ** 2 - 5.0 * x + 1.0;
+println("f(2) = " + poly.val + ", exact f'(2) = " + poly.der);
+
+// Exact derivative of sin(t²) + 3t at t = 1 -> 2·cos(1) + 3
+let exactSlope = diffAD(t => sinD(t ** 2) + 3.0 * t, 1.0);
+println("d/dt [sin(t²) + 3t] at t=1 -> " + exactSlope + " (analytic: " + (2 * cos(1.0) + 3) + ")");
+
+// 3. \`inout\` parameters: explicit, safe in-place mutations
+func swap(inout a: Double, inout b: Double): Void {
+  let tmp = a;
+  a = b;
+  b = tmp;
+}
+
+func swapRows(inout r1: Vector, inout r2: Vector): Void {
+  let tmp = r1;
+  r1 = r2;
+  r2 = tmp;
+}
+
+func scaleRow(inout r: Vector, factor: Double): Void {
+  r = factor * r;
+}
+
+func addScaledRow(inout target: Vector, source: Vector, factor: Double): Void {
+  target = target + factor * source;
+}
+
+let u = 3.0;
+let v = 7.0;
+swap(inout u, inout v);
+println("after swap -> u = " + u + ", v = " + v);
+
+// Elementary row operations directly on rows of a Matrix!
+let M = <0.0, 2.0, 4.0; 1.0, 3.0, 5.0>;
+swapRows(inout M[0], inout M[1]);
+scaleRow(inout M[1], 0.5);
+addScaledRow(inout M[0], M[1], -3.0);
+println("RREF(M) = " + M);
+
+// TRY IT:
+// 1. Try \`swap(inout u, inout u);\`, QED rejects overlapping \`inout\` aliases at compile time!
+// 2. Add \`func expD(d: Dual): Dual\` to differentiate e^(x²) with zero truncation error.
+`,
+  },
 ];
