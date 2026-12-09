@@ -48,6 +48,7 @@ export class Editor {
     this.fileHandles = new WeakMap();
     this.saveStatus = null;
     this.saveStatusTimer = null;
+    this.dirtyDocs = new Set();
 
     this.plotView = null;
 
@@ -57,6 +58,7 @@ export class Editor {
     this.hoverInfo = null;
     this.hoverTimer = null;
     this.completionMenu = null;
+    this.completionTimer = null;
 
     this.worker = null;
     this.isRunning = false;
@@ -127,6 +129,8 @@ export class Editor {
       ? doc.getOrderedSelection().start.line
       : doc.cursor.line;
 
+    let completionAction = null;
+
     if (isRenaming) {
       const clean = normalized.replace(/\n/g, "");
       if (!clean) return;
@@ -136,7 +140,6 @@ export class Editor {
       doc.insertText(normalized);
       this.onDocumentChanged(editLine);
       this.renderer.ensureVisibleCursor(doc, this.consoleOpen);
-
       this.clearHover(false);
 
       if (this.currentLang === "QED") {
@@ -146,23 +149,31 @@ export class Editor {
           .content.slice(0, doc.cursor.col);
 
         if (lastChar === ".") {
-          this.triggerCompletions(true);
-          return;
+          completionAction = { manual: true, delay: 0 };
         } else if (lastChar === '"' && /^\s*import\s+"$/.test(linePrefix)) {
-          this.triggerCompletions(true);
-          return;
+          completionAction = { manual: true, delay: 0 };
         } else if (/[a-zA-Z0-9_\u0370-\u03FF]/.test(lastChar)) {
-          this.triggerCompletions(false);
-          return;
+          const wordMatch = linePrefix.match(/[a-zA-Z0-9_\u0370-\u03FF]+$/);
+          const wordLen = wordMatch ? wordMatch[0].length : 0;
+          if (this.completionMenu || wordLen >= 2) {
+            completionAction = { manual: false, delay: 60 };
+          } else {
+            this.closeCompletions(false);
+          }
         } else {
           this.closeCompletions(false);
         }
       }
     }
 
+    // Paint the typed character immediately before running IntelliSense
     this.resetCaretBlink();
     this.input?.syncCaretBounds?.();
     this.render();
+
+    if (completionAction) {
+      this.scheduleCompletions(completionAction.manual, completionAction.delay);
+    }
   }
 
   createModuleLoader() {
@@ -225,6 +236,14 @@ export class Editor {
     this.analyzeActiveDocument();
     this.render();
 
+    const renamedDoc = this.documents.get(newId);
+    if (renamedDoc) {
+      await saveDocument({
+        id: newId,
+        text: renamedDoc.getText(),
+        updatedAt: Date.now(),
+      });
+    }
     await deleteDocument(oldId);
     this.scheduleSave();
   }
@@ -373,12 +392,30 @@ export class Editor {
   }
 
   closeCompletions(shouldRender = true) {
+    if (this.completionTimer) {
+      clearTimeout(this.completionTimer);
+      this.completionTimer = null;
+    }
     if (!this.completionMenu) return;
     this.completionMenu = null;
     if (shouldRender) this.render();
   }
 
+  scheduleCompletions(manual = false, delayMs = 60) {
+    if (this.completionTimer) clearTimeout(this.completionTimer);
+    const targetDoc = this.activeDoc;
+    this.completionTimer = setTimeout(() => {
+      this.completionTimer = null;
+      if (this.activeDoc !== targetDoc) return;
+      this.triggerCompletions(manual);
+    }, delayMs);
+  }
+
   triggerCompletions(manual = false) {
+    if (this.completionTimer) {
+      clearTimeout(this.completionTimer);
+      this.completionTimer = null;
+    }
     this.tutorialMenuOpen = false;
     if (this.renamingTabId || this.currentLang !== "QED" || !this.activeDoc) {
       this.closeCompletions();
@@ -430,7 +467,7 @@ export class Editor {
       this.closeCompletions();
       return;
     }
-    this.triggerCompletions(false);
+    this.scheduleCompletions(false, 40);
   }
 
   moveCompletionSelection(delta) {
@@ -554,16 +591,18 @@ export class Editor {
     this.render();
   }
 
-  scheduleSave() {
-    const docToSave = this.activeDoc;
+  scheduleSave(doc = this.activeDoc) {
+    if (!doc) return;
+    this.dirtyDocs.add(doc);
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(async () => {
       this.saveTimer = null;
-      await saveDocument({
-        id: docToSave.id,
-        text: docToSave.getText(),
-        updatedAt: Date.now(),
-      });
+      const toSave = [...this.dirtyDocs];
+      this.dirtyDocs.clear();
+      for (const d of toSave) {
+        if (!this.documents.has(d.id)) continue;
+        await saveDocument({ id: d.id, text: d.getText(), updatedAt: Date.now() });
+      }
     }, 300);
   }
 
@@ -594,7 +633,7 @@ export class Editor {
     this.render();
   }
 
-  logToConsole(text, type = "info", meta = null, shouldRender = null) {
+  logToConsole(text, type = "info", meta = null, shouldRender = true) {
     this.consoleOpenLine = false;
     const lines = String(text).split("\n");
     for (const line of lines) {
@@ -862,6 +901,7 @@ export class Editor {
     this.plotSeries = [];
     this.bottomTab = "console";
 
+    this.diagnostics = [];
     const worker = new Worker(new URL("./qed-worker.js", import.meta.url), {
       type: "module",
     });
@@ -1067,6 +1107,7 @@ export class Editor {
   }
 
   cut(e) {
+    if (this.getConsoleSelectionText()) return;
     const doc = this.targetDoc;
     if (!doc.inSelection) return;
     this.copy(e);
@@ -1076,7 +1117,8 @@ export class Editor {
       this.resetCaretBlink();
       if (!this.renamingTabId) {
         this.onDocumentChanged(startLine);
-        this.renderer.ensureVisibleCursor(doc);
+        this.renderer.ensureVisibleCursor(doc, this.consoleOpen);
+        this.input?.syncCaretBounds?.();
       }
       this.render();
     }

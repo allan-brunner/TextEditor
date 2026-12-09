@@ -132,6 +132,8 @@ export class InputController {
       passive: false,
     });
     window.addEventListener("mouseup", () => {
+      this.draggingText = false;
+      this.draggingRename = false;
       if (this.resizingConsole) {
         this.resizingConsole = false;
         this.editor.render();
@@ -214,6 +216,14 @@ export class InputController {
     }
 
     this.canvas.addEventListener("keydown", (e) => this.onKeyDown(e));
+    this.canvas.addEventListener("blur", () => {
+      this.pendingDeadKey = null;
+      this.editor.setCompositionText("");
+      this.editor.closeCompletions(false);
+      this.editor.clearHover(false);
+      this.editor.toggleTutorialMenu(false, false);
+      this.editor.render();
+    });
     this.canvas.focus();
     this.syncCaretBounds();
   }
@@ -285,6 +295,11 @@ export class InputController {
         this.editor.toggleTutorialMenu();
         return;
       }
+
+      this.editor.closeCompletions(false);
+      this.editor.clearHover(false);
+      this.editor.toggleTutorialMenu(false, false);
+
       if (hit.type === "bottom_tab_console") {
         this.editor.setBottomTab("console");
         return;
@@ -301,10 +316,6 @@ export class InputController {
         this.editor.resetPlotView();
         return;
       }
-
-      this.editor.closeCompletions(false);
-      this.editor.clearHover(false);
-      this.editor.toggleTutorialMenu(false, false);
 
       if (hit.type === "resize_console") {
         this.resizingConsole = true;
@@ -387,6 +398,10 @@ export class InputController {
       this.syncCaretBounds();
       return;
     }
+
+    this.editor.closeCompletions(false);
+    this.editor.clearHover(false);
+    this.editor.toggleTutorialMenu(false, false);
 
     this.editor.clearConsoleSelection(false);
 
@@ -490,6 +505,7 @@ export class InputController {
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     this.editor.mousePos = { x, y };
+    this.editor.render();
 
     if (this.panningPlot && this.lastPanPos) {
       this.editor.panPlot(x - this.lastPanPos.x, y - this.lastPanPos.y);
@@ -599,6 +615,8 @@ export class InputController {
       this.editor.scrollCompletions(e.deltaY);
       return;
     }
+    this.editor.closeCompletions(false);
+    this.editor.toggleTutorialMenu(false, false);
 
     const pr = this.editor.renderer.plotRect;
     if (
@@ -793,6 +811,10 @@ export class InputController {
       }
     }
 
+    const selStartLine = doc.inSelection
+      ? doc.getOrderedSelection().start.line
+      : editLine;
+
     switch (e.key) {
       case "ArrowRight":
         e.preventDefault();
@@ -840,10 +862,7 @@ export class InputController {
         break;
       case "Backspace":
         e.preventDefault();
-        editLine = Math.max(
-          0,
-          Math.min(editLine, doc.getOrderedSelection().start.line) - 1,
-        );
+        editLine = Math.max(0, Math.min(editLine, selStartLine) - 1);
         doc.backspace({ ctrl });
         textChanged = true;
         break;
@@ -915,6 +934,9 @@ export class InputController {
     const key = e.key.toLowerCase();
     const doc = this.editor.targetDoc;
     const isRenaming = Boolean(this.editor.renamingTabId);
+
+    this.editor.closeCompletions(false);
+    this.editor.toggleTutorialMenu(false, false);
 
     switch (key) {
       case "a":
