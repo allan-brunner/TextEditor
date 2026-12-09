@@ -87,21 +87,22 @@ export var OpCode;
     OpCode[OpCode["CALL"] = 67] = "CALL";
     OpCode[OpCode["RETURN"] = 68] = "RETURN";
     OpCode[OpCode["CLONE"] = 69] = "CLONE";
-    OpCode[OpCode["STRUCT"] = 70] = "STRUCT";
-    OpCode[OpCode["TRAIT"] = 71] = "TRAIT";
-    OpCode[OpCode["ENUM"] = 72] = "ENUM";
-    OpCode[OpCode["BUILD_ENUM"] = 73] = "BUILD_ENUM";
-    OpCode[OpCode["IS_VARIANT"] = 74] = "IS_VARIANT";
-    OpCode[OpCode["GET_VARIANT_FIELD"] = 75] = "GET_VARIANT_FIELD";
-    OpCode[OpCode["ATTACH_TRAIT"] = 76] = "ATTACH_TRAIT";
-    OpCode[OpCode["METHOD"] = 77] = "METHOD";
-    OpCode[OpCode["STATIC_METHOD"] = 78] = "STATIC_METHOD";
-    OpCode[OpCode["FIELD_INIT"] = 79] = "FIELD_INIT";
-    OpCode[OpCode["GET_PROP"] = 80] = "GET_PROP";
-    OpCode[OpCode["SET_PROP"] = 81] = "SET_PROP";
-    OpCode[OpCode["CONSTRUCT"] = 82] = "CONSTRUCT";
-    OpCode[OpCode["INVOKE"] = 83] = "INVOKE";
-    OpCode[OpCode["IMPORT_BUILTIN"] = 84] = "IMPORT_BUILTIN";
+    OpCode[OpCode["MAKE_INOUT"] = 70] = "MAKE_INOUT";
+    OpCode[OpCode["STRUCT"] = 71] = "STRUCT";
+    OpCode[OpCode["TRAIT"] = 72] = "TRAIT";
+    OpCode[OpCode["ENUM"] = 73] = "ENUM";
+    OpCode[OpCode["BUILD_ENUM"] = 74] = "BUILD_ENUM";
+    OpCode[OpCode["IS_VARIANT"] = 75] = "IS_VARIANT";
+    OpCode[OpCode["GET_VARIANT_FIELD"] = 76] = "GET_VARIANT_FIELD";
+    OpCode[OpCode["ATTACH_TRAIT"] = 77] = "ATTACH_TRAIT";
+    OpCode[OpCode["METHOD"] = 78] = "METHOD";
+    OpCode[OpCode["STATIC_METHOD"] = 79] = "STATIC_METHOD";
+    OpCode[OpCode["FIELD_INIT"] = 80] = "FIELD_INIT";
+    OpCode[OpCode["GET_PROP"] = 81] = "GET_PROP";
+    OpCode[OpCode["SET_PROP"] = 82] = "SET_PROP";
+    OpCode[OpCode["CONSTRUCT"] = 83] = "CONSTRUCT";
+    OpCode[OpCode["INVOKE"] = 84] = "INVOKE";
+    OpCode[OpCode["IMPORT_BUILTIN"] = 85] = "IMPORT_BUILTIN";
 })(OpCode || (OpCode = {}));
 export const OPCODE_INFO = {
     [OpCode.CONST]: { name: "CONST", operands: "const16" },
@@ -174,6 +175,7 @@ export const OPCODE_INFO = {
     [OpCode.CALL]: { name: "CALL", operands: "u8" },
     [OpCode.RETURN]: { name: "RETURN", operands: "none" },
     [OpCode.CLONE]: { name: "CLONE", operands: "none" },
+    [OpCode.MAKE_INOUT]: { name: "MAKE_INOUT", operands: "none" },
     [OpCode.STRUCT]: { name: "STRUCT", operands: "const16" },
     [OpCode.TRAIT]: { name: "TRAIT", operands: "const16" },
     [OpCode.ATTACH_TRAIT]: { name: "ATTACH_TRAIT", operands: "const16" },

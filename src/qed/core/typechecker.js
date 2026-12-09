@@ -1,6 +1,6 @@
 import { TokenType } from "./token.js";
 import { Scope } from "./scope.js";
-import { Types, commonType, isAssignable, isThrowsCompatible, isInteger, isNumeric, isOrdered, isOrderedNumeric, mangleFuncName, optionalOf, paramsEqual, promoteInteger, promoteNumeric, typeEquals, typeToString, unwrapOptional, isRepresentationSubtype } from "./types.js";
+import { Types, commonType, inoutModesEqual, isAssignable, isThrowsCompatible, isInteger, isNumeric, isOrdered, isOrderedNumeric, mangleFuncName, optionalOf, paramsEqual, promoteInteger, promoteNumeric, typeEquals, typeToString, unwrapOptional, isRepresentationSubtype } from "./types.js";
 import { BUILTIN_MODULES, BUILTIN_MODULE_DOCS, BUILTIN_TYPE_DOCS, COLLECTION_CONSTRUCTOR_DOCS, lookupBuiltinMemberInfo } from "./builtins.js";
 import { QEDError, TypeCheckError } from "./diagnostics.js";
 const SYNTH_TOKEN = {
@@ -103,6 +103,7 @@ function makeBuiltinErrors() {
 const BUILTIN_ERRORS = makeBuiltinErrors();
 export class TypeChecker {
     scope = new Scope();
+    funcParamScopes = [];
     moduleLoader;
     moduleCache;
     loadingModules;
@@ -213,6 +214,94 @@ export class TypeChecker {
         }
         const ownerKind = this.enums.has(declaringStruct) ? "enum" : "struct";
         throw new TypeCheckError(`Cannot ${action} private ${kind} '${name}' of ${ownerKind} '${declaringStruct}'.`, token);
+    }
+    assertNotCapturedInout(name, entry, owner, token) {
+        if (!entry.isInout)
+            return;
+        const currentFnScope = this.funcParamScopes[this.funcParamScopes.length - 1];
+        if (owner !== currentFnScope) {
+            throw new TypeCheckError(`Cannot capture 'inout' parameter '${name}' inside a nested function or lambda.`, token);
+        }
+    }
+    extractInoutParams(params) {
+        const flags = params.map((p) => Boolean(p.isInout));
+        return flags.some(Boolean) ? flags : undefined;
+    }
+    checkInoutTarget(target, token) {
+        if (target.kind === "Identifier") {
+            const found = this.scope.lookupWithOwner(target.name);
+            if (!found) {
+                throw new TypeCheckError(`Undefined variable '${target.name}'.`, target.token);
+            }
+            const { entry, owner } = found;
+            if (entry.isConst) {
+                throw new TypeCheckError(`Cannot pass constant '${target.name}' as 'inout'.`, token);
+            }
+            this.assertNotCapturedInout(target.name, entry, owner, target.token);
+            this.recordVarRead(target.name, owner);
+            this.recordHover(target.token, entry.isInout ? "parameter" : "variable", `${entry.isInout ? "inout" : "let"} ${target.name}: ${typeToString(entry.type)}`, entry.doc);
+            return entry.type;
+        }
+        if (target.kind === "Index") {
+            const objType = this.checkExpr(target.object);
+            if (objType.kind === "Primitive" && objType.name === "String") {
+                throw new TypeCheckError("Cannot pass a String element as 'inout'.", token);
+            }
+            this.checkMutableTarget(target.object, "pass element as 'inout' of", token);
+            return this.checkExpr(target);
+        }
+        // MemberAccess: reuse checkAssignTarget's field-mutability & visibility logic
+        return this.checkAssignTarget(target, token);
+    }
+    inoutTargetPath(target) {
+        const parts = [];
+        let curr = target;
+        while (true) {
+            if (curr.kind === "Grouping") {
+                curr = curr.expr;
+                continue;
+            }
+            if (curr.kind === "Identifier") {
+                parts.push(`id:${curr.name}`);
+                break;
+            }
+            if (curr.kind === "ThisExpr") {
+                parts.push("this");
+                break;
+            }
+            if (curr.kind === "MemberAccess") {
+                parts.push(`.${curr.name.lexeme}`);
+                curr = curr.object;
+                continue;
+            }
+            // Indexed elements (e.g. swap(inout xs[i], inout xs[j])) are allowed to share a base container
+            return undefined;
+        }
+        return parts.reverse();
+    }
+    checkInoutAliasing(args) {
+        const paths = [];
+        for (const arg of args) {
+            if (arg.kind !== "InoutArg")
+                continue;
+            const path = this.inoutTargetPath(arg.target);
+            if (!path)
+                continue;
+            for (const prev of paths) {
+                const minLen = Math.min(path.length, prev.path.length);
+                let overlap = true;
+                for (let i = 0; i < minLen; i++) {
+                    if (path[i] !== prev.path[i]) {
+                        overlap = false;
+                        break;
+                    }
+                }
+                if (overlap) {
+                    throw new TypeCheckError("Overlapping 'inout' arguments in the same call are not allowed.", arg.token);
+                }
+            }
+            paths.push({ path, token: arg.token });
+        }
     }
     checkAllFieldsInitialized(token, action) {
         if (!this.initAssigned || !this.currentStruct)
@@ -432,18 +521,20 @@ export class TypeChecker {
             });
             const returnType = sig.returnType ? this.resolveTypeNode(sig.returnType, true) : Types.Void;
             const throwsType = sig.throwsType ? this.resolveErrorType(sig.throwsType) : undefined;
-            const mangledName = sig.hasParens ? mangleFuncName(name, params) : name;
+            const inoutParams = this.extractInoutParams(sig.params);
+            const mangledName = sig.hasParens ? mangleFuncName(name, params, inoutParams) : name;
             const list = tr.methods.get(name) ?? [];
             if (list.length > 0) {
                 if (!sig.hasParens || list.some((m) => !m.hasParens)) {
                     throw new TypeCheckError(`Cannot overload parameterless method '${name}' in trait '${tr.name}'.`, sig.identifier);
                 }
-                if (list.some((m) => paramsEqual(m.params, params))) {
+                if (list.some((m) => paramsEqual(m.params, params, m.inoutParams, inoutParams))) {
                     throw new TypeCheckError(`Duplicate signature for '${tr.name}.${name}'.`, sig.identifier);
                 }
             }
             list.push({
                 params,
+                ...(inoutParams ? { inoutParams } : {}),
                 returnType,
                 throwsType,
                 hasParens: sig.hasParens,
@@ -508,19 +599,21 @@ export class TypeChecker {
                         : undefined;
                 const throwsType = member.throwsType ? this.resolveErrorType(member.throwsType) : undefined;
                 const visibility = member.visibility ?? "public";
-                const mangledName = hasParens ? mangleFuncName(methodName, params) : methodName;
+                const inoutParams = this.extractInoutParams(member.params);
+                const mangledName = hasParens ? mangleFuncName(methodName, params, inoutParams) : methodName;
                 this.resolvedNames.set(member, mangledName);
                 const list = targetMethods.get(methodName) ?? [];
                 if (list.length > 0) {
                     if (!hasParens || list.some((m) => !m.hasParens)) {
                         throw new TypeCheckError(`Cannot overload parameterless method '${methodName}' in struct '${st.name}'.`, member.identifier);
                     }
-                    if (list.some((m) => paramsEqual(m.params, params))) {
+                    if (list.some((m) => paramsEqual(m.params, params, m.inoutParams, inoutParams))) {
                         throw new TypeCheckError(`Duplicate overload for method '${st.name}.${methodName}(${params.map(typeToString).join(", ")})'.`, member.identifier);
                     }
                 }
                 list.push({
                     params,
+                    ...(inoutParams ? { inoutParams } : {}),
                     returnType,
                     throwsType,
                     hasParens,
@@ -586,7 +679,8 @@ export class TypeChecker {
                 const returnType = member.returnType ? this.resolveTypeNode(member.returnType, true) : undefined;
                 const throwsType = member.throwsType ? this.resolveErrorType(member.throwsType) : undefined;
                 const visibility = member.visibility ?? "public";
-                const mangledName = hasParens ? mangleFuncName(methodName, params) : methodName;
+                const inoutParams = this.extractInoutParams(member.params);
+                const mangledName = hasParens ? mangleFuncName(methodName, params, inoutParams) : methodName;
                 this.resolvedNames.set(member, mangledName);
                 const targetMethods = isStatic ? en.staticMethods : en.methods;
                 const list = targetMethods.get(methodName) ?? [];
@@ -594,12 +688,13 @@ export class TypeChecker {
                     if (!hasParens || list.some((m) => !m.hasParens)) {
                         throw new TypeCheckError(`Cannot overload parameterless method '${methodName}' in enum '${en.name}'.`, member.identifier);
                     }
-                    if (list.some((m) => paramsEqual(m.params, params))) {
+                    if (list.some((m) => paramsEqual(m.params, params, m.inoutParams, inoutParams))) {
                         throw new TypeCheckError(`Duplicate overload for method '${en.name}.${methodName}(${params.map(typeToString).join(", ")})'.`, member.identifier);
                     }
                 }
                 list.push({
                     params,
+                    ...(inoutParams ? { inoutParams } : {}),
                     returnType,
                     throwsType,
                     hasParens,
@@ -647,7 +742,7 @@ export class TypeChecker {
                         continue;
                     }
                     const impls = st.methods.get(methodName) ?? [];
-                    const match = impls.find((m) => m.hasParens === req.hasParens && paramsEqual(m.params, req.params));
+                    const match = impls.find((m) => m.hasParens === req.hasParens && paramsEqual(m.params, req.params, m.inoutParams, req.inoutParams));
                     if (!match) {
                         const sig = this.formatOverloadSig(`${traitName}.${methodName}`, req, "");
                         this.diagnostics.push(new TypeCheckError(`Struct '${st.name}' does not implement required trait method '${sig}'.`, req.token).toDiagnostic());
@@ -680,7 +775,7 @@ export class TypeChecker {
             for (const [methodName, reqs] of tr.methods) {
                 for (const req of reqs) {
                     const impls = en.methods.get(methodName) ?? [];
-                    const match = impls.find((m) => m.hasParens === req.hasParens && paramsEqual(m.params, req.params));
+                    const match = impls.find((m) => m.hasParens === req.hasParens && paramsEqual(m.params, req.params, m.inoutParams, req.inoutParams));
                     if (!match) {
                         const sig = this.formatOverloadSig(`${traitName}.${methodName}`, req, "");
                         this.diagnostics.push(new TypeCheckError(`Enum '${en.name}' does not implement required trait method '${sig}'.`, req.token).toDiagnostic());
@@ -815,7 +910,7 @@ export class TypeChecker {
                     if (existing.overloads.some((e) => !e.hasParens || !ov.hasParens)) {
                         throw new TypeCheckError(`Import '${importPath}' conflicts with parameterless function '${name}'.`, stmt.path);
                     }
-                    if (existing.overloads.some((e) => paramsEqual(e.params, ov.params))) {
+                    if (existing.overloads.some((e) => paramsEqual(e.params, ov.params, e.inoutParams, ov.inoutParams))) {
                         throw new TypeCheckError(`Import '${importPath}' has duplicate overload for function '${name}'.`, stmt.path);
                     }
                     existing.overloads.push(ov);
@@ -846,14 +941,24 @@ export class TypeChecker {
         const hasParens = stmt.hasParens ?? true;
         const returnType = stmt.returnType ? this.resolveTypeNode(stmt.returnType, true) : undefined;
         const throwsType = stmt.throwsType ? this.resolveErrorType(stmt.throwsType) : undefined;
-        const mangledName = mangleFuncName(name, params);
+        const inoutParams = this.extractInoutParams(stmt.params);
+        const mangledName = mangleFuncName(name, params, inoutParams);
         this.resolvedNames.set(stmt, mangledName);
-        const overload = { params, returnType, throwsType, hasParens, mangledName, doc: stmt.docComment };
+        const overload = {
+            params,
+            ...(inoutParams ? { inoutParams } : {}),
+            returnType,
+            throwsType,
+            hasParens,
+            mangledName,
+            doc: stmt.docComment,
+        };
         const existing = this.scope.lookupOwn(name);
         if (!existing) {
             const fnType = {
                 kind: "Function",
                 params,
+                ...(inoutParams ? { inoutParams } : {}),
                 returnType: returnType ?? Types.Void,
                 throwsType,
                 hasParens,
@@ -867,7 +972,7 @@ export class TypeChecker {
         if (!hasParens || existing.overloads.some((o) => !o.hasParens)) {
             throw new TypeCheckError(`Cannot overload parameterless function '${name}'.`, stmt.identifier);
         }
-        if (existing.overloads.some((o) => paramsEqual(o.params, params))) {
+        if (existing.overloads.some((o) => paramsEqual(o.params, params, o.inoutParams, inoutParams))) {
             throw new TypeCheckError(`Duplicate overload for function '${name}(${params.map(typeToString).join(", ")})'.`, stmt.identifier);
         }
         existing.overloads.push(overload);
@@ -1164,7 +1269,8 @@ export class TypeChecker {
                 : undefined;
         const declaredThrows = stmt.throwsType ? this.resolveErrorType(stmt.throwsType) : undefined;
         const visibility = isMethod ? (stmt.visibility ?? "public") : "public";
-        const mangledName = isMethod && !stmt.hasParens ? name : mangleFuncName(name, paramTypes);
+        const inoutParams = this.extractInoutParams(stmt.params);
+        const mangledName = isMethod && !stmt.hasParens ? name : mangleFuncName(name, paramTypes, inoutParams);
         this.resolvedNames.set(stmt, mangledName);
         const prevMutating = this.inMutatingMethod;
         const prevStatic = this.inStaticMethod;
@@ -1183,7 +1289,9 @@ export class TypeChecker {
         }
         const recordDeclHover = (retType) => {
             const paramsStr = (stmt.hasParens ?? true)
-                ? `(${paramTypes.map(typeToString).join(", ")})`
+                ? `(${paramTypes
+                    .map((t, i) => (inoutParams?.[i] ? `inout ${typeToString(t)}` : typeToString(t)))
+                    .join(", ")})`
                 : "";
             const owner = isMethod && this.currentOwnerName ? `${this.currentOwnerName}.` : "";
             const mod = isMethod
@@ -1198,6 +1306,7 @@ export class TypeChecker {
         const prevScope = this.scope;
         const prevMethodName = this.currentMethodName;
         this.scope = new Scope(prevScope);
+        this.funcParamScopes.push(this.scope);
         this.currentMethodName = isMethod
             ? name
             : prevMethodName
@@ -1218,10 +1327,15 @@ export class TypeChecker {
         this.inFinallyDepth = 0;
         try {
             stmt.params.forEach((param, i) => {
-                if (!this.scope.define(param.name.lexeme, { type: paramTypes[i], isConst: true })) {
+                const isInout = Boolean(param.isInout);
+                if (!this.scope.define(param.name.lexeme, {
+                    type: paramTypes[i],
+                    isConst: !isInout,
+                    ...(isInout ? { isInout: true } : {}),
+                })) {
                     throw new TypeCheckError(`Duplicate parameter '${param.name.lexeme}'.`, param.name);
                 }
-                this.recordHover(param.name, "parameter", `${param.name.lexeme}: ${typeToString(paramTypes[i])}`);
+                this.recordHover(param.name, "parameter", `${isInout ? "inout " : ""}${param.name.lexeme}: ${typeToString(paramTypes[i])}`);
             });
             bodyType = this.checkExpr(stmt.body, declaredReturn);
             if (this.initAssigned && !(bodyType.kind === "Primitive" && bodyType.name === "Never")) {
@@ -1233,6 +1347,7 @@ export class TypeChecker {
             if (ownerTracker)
                 this.enclosingHoisted.pop();
             this.scope = prevScope;
+            this.funcParamScopes.pop();
             this.loopStack = prevLoops;
             this.currentMethodName = prevMethodName;
             this.tryCatchStack = prevTryStack;
@@ -1317,6 +1432,7 @@ export class TypeChecker {
             if (entry.isConst) {
                 throw new TypeCheckError(`Cannot reassign constant '${target.name}'.`, opToken);
             }
+            this.assertNotCapturedInout(target.name, entry, owner, target.token);
             this.recordVarRead(target.name, owner);
             this.recordHover(target.token, "variable", `let ${target.name}: ${typeToString(entry.type)}`, entry.doc);
             return entry.type;
@@ -1333,7 +1449,7 @@ export class TypeChecker {
         const prop = target.name.lexeme;
         if (target.object.kind === "Identifier" &&
             !this.scope.lookup(target.object.name) &&
-            this.structs.has(target.object.name)) {
+            (this.structs.has(target.object.name) || this.enums.has(target.object.name))) {
             const owner = this.structs.get(target.object.name) ?? this.enums.get(target.object.name);
             const field = owner.staticFields.get(prop);
             if (!field) {
@@ -1574,23 +1690,46 @@ export class TypeChecker {
         }
         return acc;
     }
-    checkCallArgs(args, expectedParams, label, token) {
+    checkCallArgs(args, expectedParams, label, token, expectedInout) {
         if (args.length !== expectedParams.length) {
             throw new TypeCheckError(`Expected ${expectedParams.length} argument(s) for '${label}', got ${args.length}.`, token);
         }
         for (let i = 0; i < args.length; i++) {
-            const argType = this.checkExpr(args[i], expectedParams[i]);
-            if (!isAssignable(argType, expectedParams[i], this.conformsTo)) {
-                throw new TypeCheckError(`Argument ${i + 1} of '${label}': cannot assign '${typeToString(argType)}' to '${typeToString(expectedParams[i])}'.`, token);
+            const arg = args[i];
+            const argIsInout = arg.kind === "InoutArg";
+            const paramIsInout = Boolean(expectedInout?.[i]);
+            if (argIsInout && !paramIsInout) {
+                throw new TypeCheckError(`Argument ${i + 1} of '${label}' is passed as 'inout', but parameter ${i + 1} is not 'inout'.`, arg.token);
             }
-            this.recordCoercion(args[i], argType, expectedParams[i]);
+            if (!argIsInout && paramIsInout) {
+                throw new TypeCheckError(`Argument ${i + 1} of '${label}' must be passed with 'inout'.`, token);
+            }
+            if (argIsInout) {
+                const argType = this.checkInoutTarget(arg.target, arg.token);
+                this.exprTypes.set(arg, argType);
+                if (!typeEquals(argType, expectedParams[i])) {
+                    throw new TypeCheckError(`Inout argument ${i + 1} of '${label}' requires exact type '${typeToString(expectedParams[i])}', got '${typeToString(argType)}'.`, arg.token);
+                }
+            }
+            else {
+                const argType = this.checkExpr(arg, expectedParams[i]);
+                if (!isAssignable(argType, expectedParams[i], this.conformsTo)) {
+                    throw new TypeCheckError(`Argument ${i + 1} of '${label}': cannot assign '${typeToString(argType)}' to '${typeToString(expectedParams[i])}'.`, token);
+                }
+                this.recordCoercion(arg, argType, expectedParams[i]);
+            }
         }
+        this.checkInoutAliasing(args);
     }
     checkLambda(expr, expected) {
         const expectedTarget = unwrapOptional(expected);
         const expectedFn = expectedTarget?.kind === "Function" ? expectedTarget : undefined;
         if (expectedFn && expectedFn.params.length !== expr.params.length) {
             throw new TypeCheckError(`Lambda expects ${expr.params.length} parameter(s), but context requires ${expectedFn.params.length}.`, expr.token);
+        }
+        const inoutParams = this.extractInoutParams(expr.params);
+        if (expectedFn && !inoutModesEqual(inoutParams, expectedFn.inoutParams, expr.params.length)) {
+            throw new TypeCheckError(`Lambda 'inout' parameter modifiers do not match expected type '${typeToString(expectedFn)}'.`, expr.token);
         }
         const paramTypes = expr.params.map((p, i) => {
             if (p.typeAnnotation)
@@ -1617,6 +1756,7 @@ export class TypeChecker {
         const prevMutating = this.inMutatingMethod;
         const prevInitAssigned = this.initAssigned;
         this.scope = new Scope(prevScope);
+        this.funcParamScopes.push(this.scope);
         this.currentMethodName = prevMethodName ? "<closure>" : undefined;
         this.loopStack = [];
         this.tryCatchStack = [];
@@ -1634,10 +1774,15 @@ export class TypeChecker {
         try {
             expr.params.forEach((param, i) => {
                 if (param.name.type !== TokenType.UNDERLINE) {
-                    if (!this.scope.define(param.name.lexeme, { type: paramTypes[i], isConst: true })) {
+                    const isInout = Boolean(param.isInout);
+                    if (!this.scope.define(param.name.lexeme, {
+                        type: paramTypes[i],
+                        isConst: !isInout,
+                        ...(isInout ? { isInout: true } : {}),
+                    })) {
                         throw new TypeCheckError(`Duplicate parameter '${param.name.lexeme}'.`, param.name);
                     }
-                    this.recordHover(param.name, "parameter", `${param.name.lexeme}: ${typeToString(paramTypes[i])}`);
+                    this.recordHover(param.name, "parameter", `${isInout ? "inout " : ""}${param.name.lexeme}: ${typeToString(paramTypes[i])}`);
                 }
             });
             bodyType = this.checkExpr(expr.body, targetReturn);
@@ -1645,6 +1790,7 @@ export class TypeChecker {
         finally {
             this.funcStack.pop();
             this.scope = prevScope;
+            this.funcParamScopes.pop();
             this.loopStack = prevLoops;
             this.tryCatchStack = prevTryStack;
             this.inFinallyDepth = prevFinallyDepth;
@@ -1713,6 +1859,7 @@ export class TypeChecker {
         return {
             kind: "Function",
             params: paramTypes,
+            ...(inoutParams ? { inoutParams } : {}),
             returnType: finalReturn,
             hasParens: true,
             ...(resolvedThrows ? { throwsType: resolvedThrows } : {}),
@@ -2076,7 +2223,7 @@ export class TypeChecker {
                     this.recordHover(expr.token, "function", this.formatOverloadSig(expr.name, chosen), chosen.doc);
                     this.recordHoistedRef(`fn:${chosen.mangledName}`, expr.name, owner, expr.token);
                     return chosen.hasParens
-                        ? { kind: "Function", params: chosen.params, returnType: chosen.returnType, throwsType: chosen.throwsType, hasParens: true }
+                        ? { kind: "Function", params: chosen.params, ...(chosen.inoutParams ? { inoutParams: chosen.inoutParams } : {}), returnType: chosen.returnType, throwsType: chosen.throwsType, hasParens: true }
                         : chosen.returnType;
                 }
                 if (entry.type.kind === "Function" && entry.type.hasParens === false && entry.type.throwsType) {
@@ -2085,6 +2232,7 @@ export class TypeChecker {
                 this.recordHover(expr.token, entry.type.kind === "Function" ? "function" : entry.isConst ? "const" : "variable", entry.type.kind === "Function"
                     ? `func ${expr.name}: ${typeToString(entry.type)}`
                     : `${entry.isConst ? "const" : "let"} ${expr.name}: ${typeToString(entry.type)}`, entry.doc);
+                this.assertNotCapturedInout(expr.name, entry, owner, expr.token);
                 this.recordVarRead(expr.name, owner);
                 if (entry.type.kind === "Function" && entry.type.hasParens === false) {
                     return entry.type.returnType;
@@ -2217,7 +2365,7 @@ export class TypeChecker {
                         }
                         if (field.type.throwsType)
                             this.recordThrownError(field.type.throwsType, expr.token);
-                        this.checkCallArgs(expr.args, field.type.params, expr.object.name.lexeme, expr.token);
+                        this.checkCallArgs(expr.args, field.type.params, expr.object.name.lexeme, expr.token, field.type.inoutParams);
                         return field.type.returnType;
                     }
                     // Calling a function-typed field or method on `this` inside `init`
@@ -2235,7 +2383,7 @@ export class TypeChecker {
                             }
                             if (field.type.throwsType)
                                 this.recordThrownError(field.type.throwsType, expr.token);
-                            this.checkCallArgs(expr.args, field.type.params, prop, expr.token);
+                            this.checkCallArgs(expr.args, field.type.params, prop, expr.token, field.type.inoutParams);
                             return field.type.returnType;
                         }
                         this.checkAllFieldsInitialized(expr.object.name, `call method '${prop}' on 'this'`);
@@ -2302,7 +2450,7 @@ export class TypeChecker {
                     }
                     if (callee.throwsType)
                         this.recordThrownError(callee.throwsType, expr.token);
-                    this.checkCallArgs(expr.args, callee.params, prop, expr.token);
+                    this.checkCallArgs(expr.args, callee.params, prop, expr.token, callee.inoutParams);
                     return callee.returnType;
                 }
                 const callee = this.checkExpr(expr.object);
@@ -2311,9 +2459,10 @@ export class TypeChecker {
                 }
                 if (callee.throwsType)
                     this.recordThrownError(callee.throwsType, expr.token);
-                this.checkCallArgs(expr.args, callee.params, "function", expr.token);
+                this.checkCallArgs(expr.args, callee.params, "function", expr.token, callee.inoutParams);
                 return callee.returnType;
             }
+            case "InoutArg": throw new TypeCheckError("'inout' can only be used as a function call argument.", expr.token);
             case "Lambda": {
                 return this.checkLambda(expr, expected);
             }
@@ -2327,6 +2476,7 @@ export class TypeChecker {
                     if (entry.isConst) {
                         throw new TypeCheckError(`Cannot reassign constant '${expr.target.name}'.`, expr.token);
                     }
+                    this.assertNotCapturedInout(expr.target.name, entry, owner, expr.token);
                     this.recordVarRead(expr.target.name, owner);
                     const valueType = this.checkExpr(expr.value, entry.type);
                     if (!isAssignable(valueType, entry.type, this.conformsTo)) {
@@ -2355,7 +2505,7 @@ export class TypeChecker {
                     // Static field assignment
                     if (expr.target.object.kind === "Identifier" &&
                         !this.scope.lookup(expr.target.object.name) &&
-                        this.structs.has(expr.target.object.name)) {
+                        (this.structs.has(expr.target.object.name) || this.enums.has(expr.target.object.name))) {
                         const owner = this.structs.get(expr.target.object.name) ?? this.enums.get(expr.target.object.name);
                         const field = owner.staticFields.get(prop);
                         if (!field) {
@@ -2869,6 +3019,7 @@ export class TypeChecker {
             base = {
                 kind: "Function",
                 params: node.params.map((p) => this.resolveTypeNode(p)),
+                ...(node.inoutParams ? { inoutParams: node.inoutParams } : {}),
                 returnType: this.resolveTypeNode(node.returnType, true),
                 ...(node.throwsType ? { throwsType: this.resolveErrorType(node.throwsType) } : {}),
             };
@@ -3335,7 +3486,9 @@ export class TypeChecker {
         return a.params.every((p, i) => isAssignable(p, b.params[i], this.conformsTo));
     }
     resolveOverload(candidates, args, label, token) {
-        const arityMatches = candidates.filter((c) => c.params.length === args.length);
+        const argInout = args.map((a) => a.kind === "InoutArg");
+        const arityMatches = candidates.filter((c) => c.params.length === args.length &&
+            argInout.every((flag, i) => flag === Boolean(c.inoutParams?.[i])));
         if (arityMatches.length === 0) {
             const sigs = candidates
                 .map((c) => `${label}(${c.params.map(typeToString).join(", ")})`)
@@ -3344,7 +3497,7 @@ export class TypeChecker {
         }
         if (arityMatches.length === 1) {
             const only = arityMatches[0];
-            this.checkCallArgs(args, only.params, label, token);
+            this.checkCallArgs(args, only.params, label, token, only.inoutParams);
             return only;
         }
         const argTypes = args.map((arg, i) => {
@@ -3352,9 +3505,14 @@ export class TypeChecker {
             const sharedExpected = arityMatches.every((c) => typeEquals(c.params[i], firstParam))
                 ? firstParam
                 : undefined;
+            if (arg.kind === "InoutArg") {
+                const t = this.checkInoutTarget(arg.target, arg.token);
+                this.exprTypes.set(arg, t);
+                return t;
+            }
             return this.checkExpr(arg, sharedExpected);
         });
-        const viable = arityMatches.filter((c) => argTypes.every((argT, i) => isAssignable(argT, c.params[i], this.conformsTo)));
+        const viable = arityMatches.filter((c) => argTypes.every((argT, i) => argInout[i] ? typeEquals(argT, c.params[i]) : isAssignable(argT, c.params[i], this.conformsTo)));
         if (viable.length === 0) {
             const got = argTypes.map(typeToString).join(", ");
             const sigs = arityMatches
@@ -3380,8 +3538,10 @@ export class TypeChecker {
             throw new TypeCheckError(`Ambiguous call to '${label}(${got})'. Matching overloads: ${sigs}`, token);
         }
         for (let i = 0; i < args.length; i++) {
-            this.recordCoercion(args[i], argTypes[i], chosen.params[i]);
+            if (!argInout[i])
+                this.recordCoercion(args[i], argTypes[i], chosen.params[i]);
         }
+        this.checkInoutAliasing(args);
         return chosen;
     }
     resolveContextualOverload(candidates, expected, label, token) {
@@ -3390,7 +3550,7 @@ export class TypeChecker {
         const target = unwrapOptional(expected);
         if (target?.kind === "Function") {
             const exact = candidates.filter((c) => c.hasParens &&
-                paramsEqual(c.params, target.params) &&
+                paramsEqual(c.params, target.params, c.inoutParams, target.inoutParams) &&
                 c.returnType !== undefined &&
                 isAssignable(c.returnType, target.returnType, this.conformsTo) &&
                 isThrowsCompatible(c.throwsType, target.throwsType, this.conformsTo));
@@ -3409,7 +3569,7 @@ export class TypeChecker {
             if (!list)
                 continue;
             for (const m of list) {
-                if (!collected.some((e) => paramsEqual(e.params, m.params)))
+                if (!collected.some((e) => paramsEqual(e.params, m.params, e.inoutParams, m.inoutParams)))
                     collected.push(m);
             }
         }
@@ -3447,7 +3607,7 @@ export class TypeChecker {
                 this.recordThrownError(chosen.throwsType, expr.name);
             this.resolvedNames.set(expr, chosen.mangledName);
             return chosen.hasParens
-                ? { kind: "Function", params: chosen.params, returnType: chosen.returnType, throwsType: chosen.throwsType, hasParens: true }
+                ? { kind: "Function", params: chosen.params, ...(chosen.inoutParams ? { inoutParams: chosen.inoutParams } : {}), returnType: chosen.returnType, throwsType: chosen.throwsType, hasParens: true }
                 : chosen.returnType;
         }
         throw new TypeCheckError(`Enum '${enumName}' has no variant or static member '${prop}'.`, expr.name);
@@ -3475,7 +3635,7 @@ export class TypeChecker {
         }
         if (callee.throwsType)
             this.recordThrownError(callee.throwsType, expr.token);
-        this.checkCallArgs(expr.args, callee.params, `${enumName}.${prop}`, expr.token);
+        this.checkCallArgs(expr.args, callee.params, `${enumName}.${prop}`, expr.token, callee.inoutParams);
         return callee.returnType;
     }
     resolveStaticMember(structName, expr, expected) {
@@ -3502,7 +3662,7 @@ export class TypeChecker {
                 this.recordThrownError(chosen.throwsType, expr.name);
             this.resolvedNames.set(expr, chosen.mangledName);
             return chosen.hasParens
-                ? { kind: "Function", params: chosen.params, returnType: chosen.returnType, throwsType: chosen.throwsType, hasParens: true }
+                ? { kind: "Function", params: chosen.params, ...(chosen.inoutParams ? { inoutParams: chosen.inoutParams } : {}), returnType: chosen.returnType, throwsType: chosen.throwsType, hasParens: true }
                 : chosen.returnType;
         }
         throw new TypeCheckError(`Struct '${structName}' has no static field or method '${prop}'.`, expr.name);
@@ -3530,7 +3690,7 @@ export class TypeChecker {
         }
         if (callee.throwsType)
             this.recordThrownError(callee.throwsType, expr.token);
-        this.checkCallArgs(expr.args, callee.params, `${structName}.${prop}`, expr.token);
+        this.checkCallArgs(expr.args, callee.params, `${structName}.${prop}`, expr.token, callee.inoutParams);
         return callee.returnType;
     }
     resolveMemberOnType(objType, expr, expected) {
@@ -3566,7 +3726,7 @@ export class TypeChecker {
                 this.resolvedNames.set(expr, chosen.mangledName);
                 this.recordHover(expr.name, "method", this.formatOverloadSig(`${objType.name}.${prop}`, chosen), chosen.doc);
                 return chosen.hasParens
-                    ? { kind: "Function", params: chosen.params, returnType: chosen.returnType, throwsType: chosen.throwsType, hasParens: true }
+                    ? { kind: "Function", params: chosen.params, ...(chosen.inoutParams ? { inoutParams: chosen.inoutParams } : {}), returnType: chosen.returnType, throwsType: chosen.throwsType, hasParens: true }
                     : chosen.returnType;
             }
             const builtinOnStruct = lookupBuiltinMemberInfo(objType, prop);
@@ -3592,7 +3752,7 @@ export class TypeChecker {
                 this.resolvedNames.set(expr, chosen.mangledName);
                 this.recordHover(expr.name, "method", this.formatOverloadSig(`${objType.name}.${prop}`, chosen), chosen.doc);
                 return chosen.hasParens
-                    ? { kind: "Function", params: chosen.params, returnType: chosen.returnType, throwsType: chosen.throwsType, hasParens: true }
+                    ? { kind: "Function", params: chosen.params, ...(chosen.inoutParams ? { inoutParams: chosen.inoutParams } : {}), returnType: chosen.returnType, throwsType: chosen.throwsType, hasParens: true }
                     : chosen.returnType;
             }
             const builtinOnTrait = lookupBuiltinMemberInfo(objType, prop);
@@ -3616,7 +3776,7 @@ export class TypeChecker {
                 this.resolvedNames.set(expr, chosen.mangledName);
                 this.recordHover(expr.name, "method", this.formatOverloadSig(`${objType.name}.${prop}`, chosen), chosen.doc);
                 return chosen.hasParens
-                    ? { kind: "Function", params: chosen.params, returnType: chosen.returnType, throwsType: chosen.throwsType, hasParens: true }
+                    ? { kind: "Function", params: chosen.params, ...(chosen.inoutParams ? { inoutParams: chosen.inoutParams } : {}), returnType: chosen.returnType, throwsType: chosen.throwsType, hasParens: true }
                     : chosen.returnType;
             }
             const builtinOnEnum = lookupBuiltinMemberInfo(objType, prop);
@@ -3689,7 +3849,7 @@ export class TypeChecker {
             for (const [mName, overloads] of info.methods) {
                 const list = result.get(mName) ?? [];
                 for (const m of overloads) {
-                    if (!list.some((e) => paramsEqual(e.params, m.params)))
+                    if (!list.some((e) => paramsEqual(e.params, m.params, e.inoutParams, m.inoutParams)))
                         list.push(m);
                 }
                 result.set(mName, list);
@@ -3722,7 +3882,11 @@ export class TypeChecker {
         return result;
     }
     formatOverloadSig(name, ov, prefix = "func ") {
-        const params = ov.hasParens ? `(${ov.params.map(typeToString).join(", ")})` : "";
+        const params = ov.hasParens
+            ? `(${ov.params
+                .map((p, i) => (ov.inoutParams?.[i] ? `inout ${typeToString(p)}` : typeToString(p)))
+                .join(", ")})`
+            : "";
         const ret = ov.returnType ? `: ${typeToString(ov.returnType)}` : "";
         const thr = ov.throwsType ? ` throws ${typeToString(ov.throwsType)}` : "";
         return `${prefix}${name}${params}${ret}${thr}`;
@@ -3913,7 +4077,7 @@ export class TypeChecker {
             case "MemberAccess": {
                 if (expr.object.kind === "Identifier" &&
                     !this.scope.lookup(expr.object.name) &&
-                    this.structs.has(expr.object.name)) {
+                    (this.structs.has(expr.object.name) || this.enums.has(expr.object.name))) {
                     const owner = this.structs.get(expr.object.name) ?? this.enums.get(expr.object.name);
                     const field = owner.staticFields.get(expr.name.lexeme);
                     if (field) {

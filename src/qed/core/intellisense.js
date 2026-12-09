@@ -8,6 +8,7 @@ const KEYWORD_DOCS = [
     ["let", "Declares a mutable variable or struct field."],
     ["const", "Declares an immutable constant or struct field."],
     ["func", "Declares a function or struct method."],
+    ["inout", "Marks a mutable copy-in/copy-out parameter and call-site argument."],
     ["struct", "Declares a value-semantic struct type."],
     ["trait", "Declares an interface/trait contract implemented by structs."],
     ["enum", "Declares a closed tagged union type with unit and named-field variants."],
@@ -44,7 +45,11 @@ const KEYWORD_DOCS = [
     ["by", "Range step size (`[0 to 10 by 2]`)."],
 ];
 function formatOverloadDetail(ov) {
-    const params = ov.hasParens ? `(${ov.params.map(typeToString).join(", ")})` : "";
+    const params = ov.hasParens
+        ? `(${ov.params
+            .map((p, i) => (ov.inoutParams?.[i] ? `inout ${typeToString(p)}` : typeToString(p)))
+            .join(", ")})`
+        : "";
     const ret = ov.returnType ? `: ${typeToString(ov.returnType)}` : "";
     return `${params}${ret}`;
 }

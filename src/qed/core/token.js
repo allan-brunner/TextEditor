@@ -75,6 +75,7 @@ export var TokenType;
     TokenType["STATIC"] = "STATIC";
     TokenType["WITH"] = "WITH";
     TokenType["FUNC"] = "FUNC";
+    TokenType["INOUT"] = "INOUT";
     TokenType["LET"] = "LET";
     TokenType["CONST"] = "CONST";
     TokenType["RETURN"] = "RETURN";
@@ -140,6 +141,7 @@ export const KEYWORDS = new Map(Object.entries({
     static: TokenType.STATIC,
     with: TokenType.WITH,
     func: TokenType.FUNC,
+    inout: TokenType.INOUT,
     let: TokenType.LET,
     const: TokenType.CONST,
     return: TokenType.RETURN,

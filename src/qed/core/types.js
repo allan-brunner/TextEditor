@@ -43,16 +43,28 @@ export function isRepresentationSubtype(source, target, isSubclass) {
     if (source.kind === "Function" && target.kind === "Function") {
         return (source.params.length === target.params.length &&
             source.params.every((p, i) => typeEquals(p, target.params[i])) &&
+            inoutModesEqual(source.inoutParams, target.inoutParams, source.params.length) &&
             isRepresentationSubtype(source.returnType, target.returnType, isSubclass) &&
             isThrowsCompatible(source.throwsType, target.throwsType, isSubclass));
     }
     return false;
 }
-export function paramsEqual(a, b) {
-    return a.length === b.length && a.every((t, i) => typeEquals(t, b[i]));
+export function inoutModesEqual(a, b, len = Math.max(a?.length ?? 0, b?.length ?? 0)) {
+    for (let i = 0; i < len; i++) {
+        if (Boolean(a?.[i]) !== Boolean(b?.[i]))
+            return false;
+    }
+    return true;
 }
-export function mangleFuncName(name, params) {
-    return `${name}$(${params.map(typeToString).join(";")})`;
+export function paramsEqual(a, b, inoutA, inoutB) {
+    return (a.length === b.length &&
+        a.every((t, i) => typeEquals(t, b[i])) &&
+        inoutModesEqual(inoutA, inoutB, a.length));
+}
+export function mangleFuncName(name, params, inoutParams) {
+    return `${name}$(${params
+        .map((t, i) => (inoutParams?.[i] ? `inout ${typeToString(t)}` : typeToString(t)))
+        .join(";")})`;
 }
 // Singleton helpers for common primitives
 export const Types = {
@@ -85,8 +97,11 @@ export function typeToString(t) {
         case "Trait": return t.name;
         case "Enum": return t.name;
         case "Function": {
+            const ps = t.params
+                .map((p, i) => (t.inoutParams?.[i] ? `inout ${typeToString(p)}` : typeToString(p)))
+                .join(", ");
             const th = t.throwsType ? ` throws ${typeToString(t.throwsType)}` : "";
-            return `(${t.params.map(typeToString).join(", ")}) -> ${typeToString(t.returnType)}${th}`;
+            return `(${ps}) -> ${typeToString(t.returnType)}${th}`;
         }
     }
 }
@@ -115,6 +130,7 @@ export function typeEquals(a, b) {
             const throwsEq = (!a.throwsType && !bf.throwsType) ||
                 (Boolean(a.throwsType) && Boolean(bf.throwsType) && typeEquals(a.throwsType, bf.throwsType));
             return (a.params.length === bf.params.length &&
+                inoutModesEqual(a.inoutParams, bf.inoutParams, a.params.length) &&
                 a.params.every((p, i) => typeEquals(p, bf.params[i])) &&
                 typeEquals(a.returnType, bf.returnType) &&
                 throwsEq);
@@ -176,6 +192,7 @@ export function isAssignable(source, target, isSubclass) {
     if (source.kind === "Function" && target.kind === "Function") {
         return (source.params.length === target.params.length &&
             source.params.every((p, i) => typeEquals(p, target.params[i])) &&
+            inoutModesEqual(source.inoutParams, target.inoutParams, source.params.length) &&
             isRepresentationSubtype(source.returnType, target.returnType, isSubclass) &&
             isThrowsCompatible(source.throwsType, target.throwsType, isSubclass));
     }

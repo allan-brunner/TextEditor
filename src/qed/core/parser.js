@@ -269,11 +269,12 @@ export class Parser {
             const hasParens = this.match(TokenType.LEFT_PAREN);
             if (hasParens && !this.match(TokenType.RIGHT_PAREN)) {
                 params = this.withLambdaAllowed(true, () => this.parseExprWhile(() => {
+                    const isInout = this.match(TokenType.INOUT);
                     const name = this.consume(TokenType.IDENT, "Expected parameter name.");
                     let typeAnnotation;
                     if (this.match(TokenType.COLON))
                         typeAnnotation = this.parseType();
-                    return { name, typeAnnotation };
+                    return { name, typeAnnotation, ...(isInout ? { isInout: true } : {}) };
                 }, TokenType.COMMA));
                 this.consume(TokenType.RIGHT_PAREN, "Expected ')' after trait method parameters.");
             }
@@ -383,12 +384,12 @@ export class Parser {
         if (hasParens) {
             if (!this.match(TokenType.RIGHT_PAREN)) {
                 params = this.withLambdaAllowed(true, () => this.parseExprWhile(() => {
-                    const name = this.consume(TokenType.IDENT, "Expected identifier for function parameter name.");
+                    const isInout = this.match(TokenType.INOUT);
+                    const name = this.consume(TokenType.IDENT, "Expected parameter name.");
                     let typeAnnotation;
-                    if (this.match(TokenType.COLON)) {
+                    if (this.match(TokenType.COLON))
                         typeAnnotation = this.parseType();
-                    }
-                    return { name, typeAnnotation };
+                    return { name, typeAnnotation, ...(isInout ? { isInout: true } : {}) };
                 }, TokenType.COMMA));
                 this.consume(TokenType.RIGHT_PAREN, "Expected ')' after function parameters list.");
             }
@@ -519,21 +520,33 @@ export class Parser {
     }
     parseBaseType() {
         if (this.match(TokenType.LEFT_PAREN)) {
-            let params = [];
+            const params = [];
+            const inoutParams = [];
             if (!this.check(TokenType.RIGHT_PAREN)) {
-                params = this.parseExprWhile(() => this.parseType(), TokenType.COMMA);
+                do {
+                    const isInout = this.match(TokenType.INOUT);
+                    params.push(this.parseType());
+                    inoutParams.push(isInout);
+                } while (this.match(TokenType.COMMA));
             }
             this.consume(TokenType.RIGHT_PAREN, "Expected ')' after function type parameters.");
-            if (params.length === 1 && !this.check(TokenType.THIN_ARROW)) {
+            const hasInout = inoutParams.some(Boolean);
+            if (params.length === 1 && !hasInout && !this.check(TokenType.THIN_ARROW)) {
                 return params[0];
             }
             this.consume(TokenType.THIN_ARROW, "Expected '->' after function type params.");
             const returnType = this.parseType();
             let throwsType;
-            if (this.match(TokenType.THROWS)) {
+            if (this.match(TokenType.THROWS))
                 throwsType = this.parseType();
-            }
-            return { kind: "FuncType", params, returnType, throwsType, optional: false };
+            return {
+                kind: "FuncType",
+                params,
+                ...(hasInout ? { inoutParams } : {}),
+                returnType,
+                throwsType,
+                optional: false,
+            };
         }
         if (this.match(TokenType.TYPE_MAP)) {
             const name = this.previous();
@@ -759,20 +772,25 @@ export class Parser {
         let returnType;
         let throwsType;
         let arrow;
+        let invalidInoutWildcard;
         try {
             this.advance();
             if (!this.check(TokenType.RIGHT_PAREN)) {
                 do {
+                    const isInout = this.match(TokenType.INOUT);
                     if (!this.check(TokenType.IDENT) && !this.check(TokenType.UNDERLINE)) {
                         this.current = saved;
                         return undefined;
                     }
                     const name = this.advance();
+                    if (isInout && name.type === TokenType.UNDERLINE && !invalidInoutWildcard) {
+                        invalidInoutWildcard = name;
+                    }
                     let typeAnnotation;
                     if (this.match(TokenType.COLON)) {
                         typeAnnotation = this.parseType();
                     }
-                    params.push({ name, typeAnnotation });
+                    params.push({ name, typeAnnotation, ...(isInout ? { isInout: true } : {}) });
                 } while (this.match(TokenType.COMMA));
             }
             if (!this.match(TokenType.RIGHT_PAREN)) {
@@ -797,6 +815,9 @@ export class Parser {
                 return undefined;
             }
             throw err;
+        }
+        if (invalidInoutWildcard) {
+            throw new ParseError("Wildcard '_' parameter cannot be 'inout'.", invalidInoutWildcard);
         }
         const body = this.match(TokenType.LEFT_BRACE)
             ? this.parseBlock()
@@ -960,7 +981,17 @@ export class Parser {
                 const token = this.previous();
                 let params = [];
                 if (!this.check(TokenType.RIGHT_PAREN)) {
-                    params = this.withBraceInitAllowed(true, () => this.withLambdaAllowed(true, () => this.parseExprWhile(() => this.parseExpression(), TokenType.COMMA)));
+                    params = this.withLambdaAllowed(true, () => this.withBraceInitAllowed(true, () => this.parseExprWhile(() => {
+                        if (this.match(TokenType.INOUT)) {
+                            const kw = this.previous();
+                            const target = this.parseExpression();
+                            if (!this.isAssignTarget(target)) {
+                                throw new ParseError("'inout' argument must be a mutable variable, field, or index.", kw);
+                            }
+                            return { kind: "InoutArg", target, token: kw };
+                        }
+                        return this.parseExpression();
+                    }, TokenType.COMMA)));
                 }
                 this.consume(TokenType.RIGHT_PAREN, "Expected ')' after arguments.");
                 expr = { kind: "FunctionCall", object: expr, args: params, token };

@@ -13,6 +13,7 @@ export class QedHighlighter extends Highlighter {
       "mutating",
       "static",
       "func",
+      "inout",
       "let",
       "const",
       "return",
