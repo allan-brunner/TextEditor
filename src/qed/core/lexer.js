@@ -165,7 +165,11 @@ function scan(state) {
             if (isIdentifierStart(ch)) {
                 return tailCall(() => scan(readIdentifier(state)));
             }
-            throw new LexerError(`Unexpected character '${ch}' at ${line}:${col}`, line, col, 1);
+            const err = new LexerError(`Unexpected character '${ch}' at ${line}:${col}`, line, col, 1);
+            if (!state.diagnostics)
+                throw err;
+            state.diagnostics.push(err.toDiagnostic());
+            return tailCall(() => scan(advance(state, 1)));
     }
 }
 function skipLineComment(state) {
@@ -312,7 +316,13 @@ function readString(state) {
         step();
     }
     if (src[i] !== "\"") {
-        throw new LexerError(`Unclosed string starting at ${state.line}:${state.col}`, state.line, state.col);
+        const err = new LexerError(`Unclosed string starting at ${state.line}:${state.col}`, state.line, state.col);
+        if (!state.diagnostics)
+            throw err;
+        state.diagnostics.push(err.toDiagnostic());
+        const lexeme = src.slice(state.index, i) + "\"";
+        const emitted = emit(state, TokenType.STRING_LIT, lexeme);
+        return { ...emitted, index: i, line, col };
     }
     const lexeme = src.slice(state.index, i + 1);
     const emitted = emit(state, TokenType.STRING_LIT, lexeme);
@@ -345,7 +355,10 @@ function skipBlockComment(state) {
         }
     }
     if (depth > 0) {
-        throw new LexerError(`Unclosed block comment starting at ${state.line}:${state.col}`, state.line, state.col);
+        const err = new LexerError(`Unclosed block comment starting at ${state.line}:${state.col}`, state.line, state.col);
+        if (!state.diagnostics)
+            throw err;
+        state.diagnostics.push(err.toDiagnostic());
     }
     return { ...state, index: i, line, col };
 }
@@ -379,7 +392,10 @@ function readNumber(state) {
             }
         }
         else if ((afterE === "+" || afterE === "-") && !isIdentifierStart(afterSign)) {
-            throw new LexerError(`Invalid scientific notation at ${state.line}:${state.col}`, state.line, state.col, 1);
+            const err = new LexerError(`Invalid scientific notation at ${state.line}:${state.col}`, state.line, state.col, 1);
+            if (!state.diagnostics)
+                throw err;
+            state.diagnostics.push(err.toDiagnostic());
         }
     }
     if (state.source[i] === "i" && !isIdentifierPart(state.source[i + 1] ?? "")) {
@@ -399,4 +415,17 @@ export function tokenize(source) {
         tokens: [],
         pendingDocs: []
     }));
+}
+export function tokenizeTolerant(source) {
+    const diagnostics = [];
+    const tokens = trampoline(scan({
+        source,
+        index: 0,
+        line: 1,
+        col: 1,
+        tokens: [],
+        pendingDocs: [],
+        diagnostics,
+    }));
+    return { tokens, diagnostics };
 }
