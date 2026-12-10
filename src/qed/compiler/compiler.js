@@ -165,6 +165,44 @@ export class Compiler {
         this.chunk.emitOpU16(OpCode.GET_GLOBAL, ownerIdx, loc);
         this.chunk.emitOpU16(OpCode.GET_PROP, methodIdx, loc);
     }
+    compileDestructBind(target, valSlot, isGlobalScope, baseDepth) {
+        switch (target.kind) {
+            case "DestructWildcard":
+                return;
+            case "DestructIdent": {
+                const loc = locOf(target.name);
+                this.chunk.emitOpU16(OpCode.GET_LOCAL, valSlot, loc);
+                if (isGlobalScope) {
+                    const nameIdx = this.chunk.addConstant(V.str(target.name.lexeme));
+                    this.chunk.emitOpU16(OpCode.DEFINE_GLOBAL, nameIdx, loc);
+                }
+                else {
+                    const slot = this.declareLocal(target.name.lexeme);
+                    this.chunk.emitOpU16(OpCode.SET_LOCAL, slot, loc);
+                    this.chunk.emitOp(OpCode.POP, loc);
+                }
+                this.operandDepth = baseDepth;
+                return;
+            }
+            case "DestructTuple": {
+                for (let i = 0; i < target.elements.length; i++) {
+                    const sub = target.elements[i];
+                    if (sub.kind === "DestructWildcard")
+                        continue;
+                    const loc = locOf(target.token);
+                    const elSlot = this.allocTempSlot();
+                    const idxConst = this.chunk.addConstant(V.str(String(i)));
+                    this.chunk.emitOpU16(OpCode.GET_LOCAL, valSlot, loc);
+                    this.chunk.emitOpU16(OpCode.GET_PROP, idxConst, loc);
+                    this.chunk.emitOpU16(OpCode.SET_LOCAL, elSlot, loc);
+                    this.chunk.emitOp(OpCode.POP, loc);
+                    this.operandDepth = baseDepth;
+                    this.compileDestructBind(sub, elSlot, isGlobalScope, baseDepth);
+                }
+                return;
+            }
+        }
+    }
     compileProgram(stmts, returnLastExpr = false, ctx = {}) {
         this.exprTypes = ctx.exprTypes;
         this.resolvedNames = ctx.resolvedNames;
@@ -599,6 +637,17 @@ export class Compiler {
                 }
                 return;
             }
+            case "DestructDecl": {
+                const loc = locOf(stmt.token);
+                const baseDepth = this.operandDepth;
+                const tempSlot = this.allocTempSlot();
+                this.compileExpr(stmt.initializer);
+                this.chunk.emitOpU16(OpCode.SET_LOCAL, tempSlot, loc);
+                this.chunk.emitOp(OpCode.POP, loc);
+                this.operandDepth = baseDepth;
+                this.compileDestructBind(stmt.target, tempSlot, this.scopeDepth === 0, baseDepth);
+                return;
+            }
             case "ExprStmt": {
                 this.compileExpr(stmt.expr);
                 this.chunk.emitOp(OpCode.POP, NO_LOC);
@@ -780,6 +829,23 @@ export class Compiler {
                 }
                 return;
             }
+            case "TuplePat": {
+                for (let i = 0; i < pat.elements.length; i++) {
+                    const sub = pat.elements[i];
+                    if (sub.kind === "WildcardPat")
+                        continue;
+                    const fLoc = locOf(sub.token);
+                    const elSlot = this.allocTempSlot();
+                    const idxConst = this.chunk.addConstant(V.str(String(i)));
+                    this.chunk.emitOpU16(OpCode.GET_LOCAL, valSlot, fLoc);
+                    this.chunk.emitOpU16(OpCode.GET_PROP, idxConst, fLoc);
+                    this.chunk.emitOpU16(OpCode.SET_LOCAL, elSlot, fLoc);
+                    this.chunk.emitOp(OpCode.POP, fLoc);
+                    this.operandDepth = baseDepth;
+                    this.compilePattern(sub, elSlot, failJumps, baseDepth);
+                }
+                return;
+            }
             case "OrPat": {
                 const matchJumps = [];
                 for (let i = 0; i < pat.patterns.length; i++) {
@@ -829,6 +895,29 @@ export class Compiler {
             case "StringLit":
                 this.chunk.emitConstant(V.str(expr.value), locOf(expr.token));
                 return;
+            case "StringInterp": {
+                const loc = locOf(expr.token);
+                const baseDepth = this.operandDepth;
+                if (expr.parts.length === 0) {
+                    this.chunk.emitConstant(V.str(""), loc);
+                    return;
+                }
+                let startIdx = 0;
+                if (expr.parts[0].kind === "StringLit") {
+                    this.compileExpr(expr.parts[0]);
+                    startIdx = 1;
+                }
+                else {
+                    this.chunk.emitConstant(V.str(""), loc);
+                    this.operandDepth = baseDepth + 1;
+                }
+                for (let i = startIdx; i < expr.parts.length; i++) {
+                    this.compileExpr(expr.parts[i]);
+                    this.chunk.emitOp(OpCode.ADD, loc);
+                    this.operandDepth = baseDepth + 1;
+                }
+                return;
+            }
             case "BooleanLit":
                 this.chunk.emitOp(expr.value ? OpCode.TRUE : OpCode.FALSE, locOf(expr.token));
                 return;
@@ -890,6 +979,12 @@ export class Compiler {
             case "Grouping":
                 this.compileExpr(expr.expr);
                 return;
+            case "TupleLit": {
+                for (const el of expr.elements)
+                    this.compileExpr(el);
+                this.chunk.emitOpU16(OpCode.BUILD_TUPLE, expr.elements.length, locOf(expr.token));
+                return;
+            }
             case "Identifier": {
                 const loc = locOf(expr.token);
                 const lookupName = this.root.resolvedNames?.get(expr) ?? expr.name;
@@ -1449,7 +1544,8 @@ export class Compiler {
                     this.chunk.emitOpU16(OpCode.SET_LOCAL, iterSlot, loc);
                     this.chunk.emitOp(OpCode.POP, loc);
                     this.operandDepth = baseDepth;
-                    const varSlot = expr.identifier.type !== TokenType.UNDERLINE
+                    const destructSlot = expr.destruct ? this.allocTempSlot() : undefined;
+                    const varSlot = !expr.destruct && expr.identifier.type !== TokenType.UNDERLINE
                         ? this.declareLocal(expr.identifier.lexeme)
                         : undefined;
                     const loopStart = this.chunk.code.length;
@@ -1462,11 +1558,19 @@ export class Compiler {
                     };
                     this.chunk.emitOpU16(OpCode.GET_LOCAL, iterSlot, loc);
                     const exitJump = this.chunk.emitJump(OpCode.ITER_NEXT, loc);
-                    if (varSlot !== undefined) {
-                        this.chunk.emitOpU16(OpCode.SET_LOCAL, varSlot, loc);
+                    if (destructSlot !== undefined) {
+                        this.chunk.emitOpU16(OpCode.SET_LOCAL, destructSlot, loc);
+                        this.chunk.emitOp(OpCode.POP, loc);
+                        this.operandDepth = baseDepth;
+                        this.compileDestructBind(expr.destruct, destructSlot, false, baseDepth);
                     }
-                    this.chunk.emitOp(OpCode.POP, loc);
-                    this.operandDepth = baseDepth;
+                    else {
+                        if (varSlot !== undefined) {
+                            this.chunk.emitOpU16(OpCode.SET_LOCAL, varSlot, loc);
+                        }
+                        this.chunk.emitOp(OpCode.POP, loc);
+                        this.operandDepth = baseDepth;
+                    }
                     this.loopStack.push(loopCtx);
                     try {
                         this.compileExpr(expr.block);

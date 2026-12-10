@@ -36,7 +36,7 @@ function defineModule(entries) {
 export const BUILTIN_MODULE_DOCS = new Map([
     ["io", "Standard console I/O and file access (`print`, `println`, `input`, `readFile`, `readLines`, `writeFile`, `appendFile`, `fileExists`)."],
     ["math", "Mathematical constants (`π`, `e`, `τ`), trig/hyperbolic, logs, rounding, and combinatorics."],
-    ["linalg", "Linear algebra constructors, decompositions, and solvers (`identity`, `zeros`, `ones`, `zeroVec`, `linspace`, `diag`, `outer`, `rank`, `solve`)."],
+    ["linalg", "Linear algebra constructors, decompositions, and solvers (`identity`, `zeros`, `ones`, `zeroVec`, `linspace`, `diag`, `outer`, `rank`, `solve`, `lg`, `qr`)."],
     ["stats", "Descriptive statistics on numeric vectors (`mean`, `median`, `variance`, `sampleVariance`, `stddev`, `quantile`, `cov`, `corr`)."],
     ["random", "Seedable PRNG and distributions (`seed`, `rand`, `randRange`, `randInt`, `randNormal`, `randVec`)."],
     ["analysis", "Numerical calculus, root finding & system solvers (`deriv`, `nthDeriv`, `diff`, `integrate`, `findZero`, `newton`, `grad`, `jacobian`, `hessian`, `solveSystem`, `leastSquares`)."],
@@ -104,6 +104,20 @@ export const BUILTIN_MODULES = new Map([
             comb: constSym(fn([Types.Int, Types.Int], Types.Int, MathErrorType), "Binomial coefficient `C(n, k)` (throws `MathError` if `n < 0` or `k < 0`)."),
             perm: constSym(fn([Types.Int, Types.Int], Types.Int, MathErrorType), "Number of `k`-permutations `P(n, k)` (throws `MathError` if `n < 0` or `k < 0`)."),
             isPrime: constSym(fn([Types.Int], Types.Boolean), "Returns `true` if `n` is a prime integer."),
+            divmod: overloadedSym("divmod", [
+                {
+                    params: [Types.Int, Types.Int],
+                    returnType: { kind: "Tuple", elements: [Types.Int, Types.Int] },
+                    throwsType: MathErrorType,
+                    doc: "Returns `(a div b, a % b)` as an `(Int, Int)` tuple (throws `MathError` if `b == 0`).",
+                },
+                {
+                    params: [Types.BigInt, Types.BigInt],
+                    returnType: { kind: "Tuple", elements: [Types.BigInt, Types.BigInt] },
+                    throwsType: MathErrorType,
+                    doc: "Returns `(a div b, a % b)` as a `(BigInt, BigInt)` tuple (throws `MathError` if `b == 0`).",
+                },
+            ]),
         }),
     ],
     [
@@ -118,6 +132,21 @@ export const BUILTIN_MODULES = new Map([
             diag: constSym(fn([{ kind: "Vector", element: Types.Double }], { kind: "Matrix", element: Types.Double }, MathErrorType), "Constructs a square diagonal matrix from vector `v` (throws `MathError` if `v` is empty)."),
             outer: constSym(fn([{ kind: "Vector", element: Types.Double }, { kind: "Vector", element: Types.Double }], { kind: "Matrix", element: Types.Double }, MathErrorType), "Computes the outer product matrix `u ⊗ v` with entries `u[i] * v[j]` (throws `MathError` if either vector is empty)."),
             rank: constSym(fn([{ kind: "Matrix", element: Types.Double }], Types.Int), "Computes the numerical rank of real matrix `A`."),
+            lu: constSym(fn([{ kind: "Matrix", element: Types.Double }], {
+                kind: "Tuple",
+                elements: [
+                    { kind: "Matrix", element: Types.Double },
+                    { kind: "Matrix", element: Types.Double },
+                    { kind: "Matrix", element: Types.Double },
+                ],
+            }, MathErrorType), "Partial-pivoting LU decomposition of a square real matrix `A`, returning `(P, L, U)` with `P * A ~= L * U`."),
+            qr: constSym(fn([{ kind: "Matrix", element: Types.Double }], {
+                kind: "Tuple",
+                elements: [
+                    { kind: "Matrix", element: Types.Double },
+                    { kind: "Matrix", element: Types.Double },
+                ],
+            }, MathErrorType), "Reduced Householder QR decomposition of a real matrix `A`, returning `(Q, R)` with `Q * R ~= A` and `Q.T * Q ~= I`."),
         }),
     ],
     [
@@ -252,7 +281,7 @@ export function getBuiltinMembers(objType) {
                 { name: "min", type: objType.element, doc: "Minimum component of the vector (throws `ValueError` if empty)." },
                 { name: "max", type: objType.element, doc: "Maximum component of the vector (throws `ValueError` if empty)." },
             ]
-            : []), { name: "count", type: fn([fn([objType.element], Types.Boolean)], Types.Int), doc: "Counts how many elements satisfy `pred`." });
+            : []), { name: "count", type: fn([fn([objType.element], Types.Boolean)], Types.Int), doc: "Counts how many elements satisfy `pred`." }, { name: "enumerate", type: fn([], { kind: "List", element: { kind: "Tuple", elements: [Types.Int, objType.element] } }), doc: "Returns a `List<(Int, T)>` of `(index, value)` pairs." }, { name: "zip", type: fn([Types.Any], { kind: "List", element: { kind: "Tuple", elements: [objType.element, Types.Any] } }), doc: "Pairs elements of this vector with another `Vector` or `List` up to the shorter length." });
     }
     else if (objType.kind === "Matrix") {
         const isComplex = objType.element.kind === "Primitive" && objType.element.name === "Complex";
@@ -261,7 +290,19 @@ export function getBuiltinMembers(objType) {
     else if (objType.kind === "List") {
         members.push({ name: "length", type: Types.Int, doc: "Number of elements in the list." }, { name: "isEmpty", type: Types.Boolean, doc: "True if the list contains no elements." }, { name: "first", type: optionalOf(objType.element), doc: "First element as an optional, or `None` if empty." }, { name: "last", type: optionalOf(objType.element), doc: "Last element as an optional, or `None` if empty." }, { name: "push", type: fn([objType.element], Types.Void), doc: "Appends an element to the end of the list.", mutating: true }, { name: "pop", type: fn([], optionalOf(objType.element)), doc: "Removes and returns the last element, or `None` if empty.", mutating: true }, { name: "contains", type: fn([objType.element], Types.Boolean), doc: "Checks whether the list contains an equal element." }, { name: "reverse", type: fn([], objType), doc: "Returns a new list with elements in reverse order." }, { name: "map", type: fn([fn([objType.element], Types.Any)], { kind: "List", element: Types.Any }), doc: "Returns a new list by applying `fn` to each element (`list.map(x => ...)`)." }, { name: "flatMap", type: fn([fn([objType.element], { kind: "List", element: Types.Any })], { kind: "List", element: Types.Any }), doc: "Maps each element to a list and flattens the results into one list." }, { name: "filter", type: fn([fn([objType.element], Types.Boolean)], objType), doc: "Returns a new list containing only elements where `pred(x)` is `true`." }, { name: "reduce", type: fn([Types.Any, fn([Types.Any, objType.element], Types.Any)], Types.Any), doc: "Folds elements from left to right starting at `initial` (`list.reduce(0, (acc, x) => acc + x)`)." }, { name: "any", type: fn([fn([objType.element], Types.Boolean)], Types.Boolean), doc: "Returns `true` if any element satisfies `pred`." }, { name: "all", type: fn([fn([objType.element], Types.Boolean)], Types.Boolean), doc: "Returns `true` if every element satisfies `pred`." }, { name: "find", type: fn([fn([objType.element], Types.Boolean)], optionalOf(objType.element)), doc: "Returns the first element satisfying `pred`, or `None`." }, { name: "forEach", type: fn([fn([objType.element], Types.Void)], Types.Void), doc: "Invokes `fn` on each element in order." }, { name: "appending", type: fn([objType.element], objType), doc: "Returns a new list with the element appended (works on `const` lists)." }, { name: "concat", type: fn([objType], objType), doc: "Returns a new list concatenating this list with `other`." }, { name: "join", type: fn([Types.String], Types.String), doc: "Formats each element with `.toString` and joins them with `sep`." }, { name: "indexOf", type: fn([objType.element], Types.Int), doc: "Returns the index of the first equal element, or `-1` if not found." }, { name: "insert", type: fn([Types.Int, objType.element], Types.Void, BoundsErrorType), doc: "Inserts `item` at `index` (throws `BoundsError` if out of `[0, length]`).", mutating: true }, { name: "removeAt", type: fn([Types.Int], objType.element, BoundsErrorType), doc: "Removes and returns the element at `index` (throws `BoundsError` if out of bounds).", mutating: true }, { name: "take", type: fn([Types.Int], objType), doc: "Returns a new list containing at most the first `n` elements." }, { name: "drop", type: fn([Types.Int], objType), doc: "Returns a new list skipping the first `n` elements." }, { name: "count", type: fn([fn([objType.element], Types.Boolean)], Types.Int), doc: "Counts how many elements satisfy `pred`." }, { name: "clear", type: fn([], Types.Void), doc: "Removes all elements from the list.", mutating: true }, ...(isOrdered(objType.element)
             ? [{ name: "sorted", type: fn([], objType), doc: "Returns a new list sorted in ascending order." }]
-            : []), { name: "sortedBy", type: fn([fn([objType.element, objType.element], Types.Boolean)], objType), doc: "Returns a new list sorted using comparator `before(a, b)`." });
+            : []), { name: "sortedBy", type: fn([fn([objType.element, objType.element], Types.Boolean)], objType), doc: "Returns a new list sorted using comparator `before(a, b)`." }, { name: "enumerate", type: fn([], { kind: "List", element: { kind: "Tuple", elements: [Types.Int, objType.element] } }), doc: "Returns a `List<(Int, T)>` of `(index, value)` pairs." }, { name: "zip", type: fn([Types.Any], { kind: "List", element: { kind: "Tuple", elements: [objType.element, Types.Any] } }), doc: "Pairs elements of this list with another `List` or `Vector` up to the shorter length." }, ...(objType.element.kind === "Tuple" && objType.element.elements.length === 2
+            ? [{
+                    name: "unzip",
+                    type: fn([], {
+                        kind: "Tuple",
+                        elements: [
+                            { kind: "List", element: objType.element.elements[0] },
+                            { kind: "List", element: objType.element.elements[1] },
+                        ],
+                    }),
+                    doc: "Splits a `List<(A, B)>` into a `(List<A>, List<B>)` tuple.",
+                }]
+            : []));
     }
     else if (objType.kind === "Set") {
         members.push({ name: "length", type: Types.Int, doc: "Number of unique elements in the set." }, { name: "isEmpty", type: Types.Boolean, doc: "True if the set is empty." }, { name: "add", type: fn([objType.element], Types.Void), doc: "Inserts an element into the set.", mutating: true }, { name: "remove", type: fn([objType.element], Types.Boolean), doc: "Removes an element and returns `true` if it was present.", mutating: true }, { name: "contains", type: fn([objType.element], Types.Boolean), doc: "Checks whether the element is in the set." }, { name: "map", type: fn([fn([objType.element], Types.Any)], { kind: "Set", element: Types.Any }), doc: "Returns a new set by applying `fn` to each element." }, { name: "filter", type: fn([fn([objType.element], Types.Boolean)], objType), doc: "Returns a new set containing elements where `pred(x)` is `true`." }, { name: "any", type: fn([fn([objType.element], Types.Boolean)], Types.Boolean), doc: "Returns `true` if any element satisfies `pred`." }, { name: "all", type: fn([fn([objType.element], Types.Boolean)], Types.Boolean), doc: "Returns `true` if every element satisfies `pred`." }, { name: "forEach", type: fn([fn([objType.element], Types.Void)], Types.Void), doc: "Invokes `fn` on each element." }, { name: "count", type: fn([fn([objType.element], Types.Boolean)], Types.Int), doc: "Counts how many elements satisfy `pred`." }, { name: "clear", type: fn([], Types.Void), doc: "Removes all elements from the set.", mutating: true });
@@ -273,7 +314,13 @@ export function getBuiltinMembers(objType) {
         members.push({ name: "length", type: Types.Int, doc: "Number of elements in the min-heap." }, { name: "isEmpty", type: Types.Boolean, doc: "True if the heap is empty." }, { name: "peek", type: optionalOf(objType.element), doc: "Smallest element without removing it, or `None` if empty." }, { name: "push", type: fn([objType.element], Types.Void), doc: "Inserts an element while maintaining min-heap order.", mutating: true }, { name: "pop", type: fn([], optionalOf(objType.element)), doc: "Removes and returns the smallest element, or `None` if empty.", mutating: true }, { name: "toList", type: fn([], { kind: "List", element: objType.element }), doc: "Returns all elements in ascending sorted order." }, { name: "clear", type: fn([], Types.Void), doc: "Removes all elements from the heap.", mutating: true });
     }
     else if (objType.kind === "Map") {
-        members.push({ name: "length", type: Types.Int, doc: "Number of key-value entries in the map." }, { name: "isEmpty", type: Types.Boolean, doc: "True if the map has no entries." }, { name: "keys", type: { kind: "List", element: objType.key }, doc: "List of all keys in insertion order." }, { name: "values", type: { kind: "List", element: objType.value }, doc: "List of all values in insertion order." }, { name: "get", type: fn([objType.key], optionalOf(objType.value)), doc: "Returns the value for `key` as an optional, or `None`." }, { name: "remove", type: fn([objType.key], optionalOf(objType.value)), doc: "Deletes `key` and returns its previous value, or `None`.", mutating: true }, { name: "set", type: fn([objType.key, objType.value], Types.Void), doc: "Inserts or updates the value for `key`.", mutating: true }, { name: "has", type: fn([objType.key], Types.Boolean), doc: "True if `key` exists in the map." }, { name: "clear", type: fn([], Types.Void), doc: "Removes all elements from the set.", mutating: true });
+        members.push({ name: "length", type: Types.Int, doc: "Number of key-value entries in the map." }, { name: "isEmpty", type: Types.Boolean, doc: "True if the map has no entries." }, { name: "keys", type: { kind: "List", element: objType.key }, doc: "List of all keys in insertion order." }, { name: "values", type: { kind: "List", element: objType.value }, doc: "List of all values in insertion order." }, { name: "get", type: fn([objType.key], optionalOf(objType.value)), doc: "Returns the value for `key` as an optional, or `None`." }, { name: "remove", type: fn([objType.key], optionalOf(objType.value)), doc: "Deletes `key` and returns its previous value, or `None`.", mutating: true }, { name: "set", type: fn([objType.key, objType.value], Types.Void), doc: "Inserts or updates the value for `key`.", mutating: true }, { name: "has", type: fn([objType.key], Types.Boolean), doc: "True if `key` exists in the map." }, { name: "clear", type: fn([], Types.Void), doc: "Removes all elements from the set.", mutating: true }, { name: "entries", type: { kind: "List", element: { kind: "Tuple", elements: [objType.key, objType.value] } }, doc: "List of `(key, value)` pairs in insertion order." });
+    }
+    else if (objType.kind === "Tuple") {
+        objType.elements.forEach((el, i) => {
+            members.push({ name: String(i), type: el, doc: `Element ${i} of this tuple.` });
+        });
+        members.push({ name: "length", type: Types.Int, doc: "Number of elements in the tuple." });
     }
     if (!(objType.kind === "Primitive" && (objType.name === "Void" || objType.name === "Never"))) {
         members.push({ name: "toString", type: Types.String, doc: "Formats this value as a `String`." });

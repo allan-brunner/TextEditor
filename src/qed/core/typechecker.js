@@ -318,6 +318,36 @@ export class TypeChecker {
             throw new TypeCheckError(detail, token);
         }
     }
+    bindDestructTarget(target, type, isConst, tracker) {
+        switch (target.kind) {
+            case "DestructWildcard":
+                return;
+            case "DestructIdent": {
+                const name = target.name.lexeme;
+                if (!this.scope.define(name, { type, isConst })) {
+                    throw new TypeCheckError(`Variable '${name}' is already declared in this scope.`, target.name);
+                }
+                if (tracker) {
+                    tracker.varIndex.set(name, tracker.currentIndex);
+                    tracker.varNameByIndex.set(tracker.currentIndex, name);
+                }
+                this.recordHover(target.name, isConst ? "const" : "variable", `${isConst ? "const" : "let"} ${name}: ${typeToString(type)}`);
+                return;
+            }
+            case "DestructTuple": {
+                if (type.kind !== "Tuple") {
+                    throw new TypeCheckError(`Cannot destructure non-tuple type '${typeToString(type)}'.`, target.token);
+                }
+                if (type.elements.length !== target.elements.length) {
+                    throw new TypeCheckError(`Tuple destructuring expects ${target.elements.length} element(s), got ${type.elements.length} in '${typeToString(type)}'.`, target.token);
+                }
+                for (let i = 0; i < target.elements.length; i++) {
+                    this.bindDestructTarget(target.elements[i], type.elements[i], isConst, tracker);
+                }
+                return;
+            }
+        }
+    }
     constructor(options = {}) {
         this.moduleLoader = options.moduleLoader;
         this.moduleCache = options.moduleCache ?? new Map();
@@ -1111,6 +1141,19 @@ export class TypeChecker {
                 this.recordHover(stmt.name, stmt.isConst ? "const" : "variable", `${stmt.isConst ? "const" : "let"} ${stmt.name.lexeme}: ${typeToString(varType)}`, stmt.docComment);
                 return;
             }
+            case "DestructDecl": {
+                const expected = stmt.typeAnnotation
+                    ? this.resolveTypeNode(stmt.typeAnnotation)
+                    : undefined;
+                const initType = this.checkExpr(stmt.initializer, expected);
+                if (expected && !isAssignable(initType, expected, this.conformsTo)) {
+                    throw new TypeCheckError(`Cannot assign '${typeToString(initType)}' to destructured type '${typeToString(expected)}'.`, stmt.token);
+                }
+                const finalType = expected ?? initType;
+                const activeTracker = this.findTracker(this.scope);
+                this.bindDestructTarget(stmt.target, finalType, stmt.isConst, activeTracker);
+                return;
+            }
             case "ExprStmt":
                 this.checkExpr(stmt.expr);
                 return;
@@ -1595,6 +1638,19 @@ export class TypeChecker {
         }
         else {
             const objType = this.checkExpr(target.object);
+            if (objType.kind === "Tuple") {
+                if (!/^\d+$/.test(prop)) {
+                    throw new TypeCheckError(`Cannot assign to property '.${prop}' of tuple '${typeToString(objType)}'.`, target.name);
+                }
+                const idx = Number(prop);
+                if (idx < 0 || idx >= objType.elements.length) {
+                    throw new TypeCheckError(`Tuple index '.${prop}' out of bounds for '${typeToString(objType)}'.`, target.name);
+                }
+                this.checkMutableTarget(target.object, "mutate element of", opToken);
+                const elemType = objType.elements[idx];
+                this.exprTypes.set(target, elemType);
+                return elemType;
+            }
             if (objType.kind !== "Struct") {
                 throw new TypeCheckError(`Cannot assign to property of non-struct type '${typeToString(objType)}'.`, opToken);
             }
@@ -1728,6 +1784,12 @@ export class TypeChecker {
                     return Types.Boolean;
                 if (left.kind === "Primitive" && left.name === "String" &&
                     right.kind === "Primitive" && right.name === "String") {
+                    return Types.Boolean;
+                }
+                if (left.kind === "Tuple" &&
+                    right.kind === "Tuple" &&
+                    typeEquals(left, right) &&
+                    isOrdered(left)) {
                     return Types.Boolean;
                 }
                 return fail();
@@ -2129,6 +2191,21 @@ export class TypeChecker {
             recordMethodHover(`${typeToString(objType)}.sortedBy((${typeToString(elemType)}, ${typeToString(elemType)}) -> Boolean): ${typeToString(objType)}`);
             return objType;
         }
+        if (prop === "zip" && (objType.kind === "List" || objType.kind === "Vector")) {
+            if (expr.args.length !== 1) {
+                throw new TypeCheckError(`Expected 1 argument for 'zip', got ${expr.args.length}.`, expr.token);
+            }
+            const otherType = this.checkExpr(expr.args[0]);
+            if (otherType.kind !== "List" && otherType.kind !== "Vector") {
+                throw new TypeCheckError(`Method 'zip' expects a List or Vector argument, got '${typeToString(otherType)}'.`, expr.token);
+            }
+            const ret = {
+                kind: "List",
+                element: { kind: "Tuple", elements: [elemType, otherType.element] },
+            };
+            recordMethodHover(`${typeToString(objType)}.zip(${typeToString(otherType)}): ${typeToString(ret)}`);
+            return ret;
+        }
         return undefined;
     }
     makeUnaryCollection(kind, element) {
@@ -2203,7 +2280,7 @@ export class TypeChecker {
     }
     inferExpr(expr, expected) {
         switch (expr.kind) {
-            case "IntLit": return Types.Int;
+            case "IntLit": return (expr.value < -2147483648n || expr.value > 2147483647n) ? Types.BigInt : Types.Int;
             case "FloatLit": {
                 const target = unwrapOptional(expected);
                 if (target?.kind === "Primitive" && target.name === "Float") {
@@ -2213,9 +2290,43 @@ export class TypeChecker {
             }
             case "ComplexLit": return Types.Complex;
             case "StringLit": return Types.String;
+            case "StringInterp": {
+                for (const part of expr.parts) {
+                    const partType = this.checkExpr(part);
+                    if (partType.kind === "Primitive" && (partType.name === "Void" || partType.name === "Never")) {
+                        throw new TypeCheckError(`Cannot interpolate expression of type '${partType.name}' into a String.`, expr.token);
+                    }
+                }
+                return Types.String;
+            }
             case "BooleanLit": return Types.Boolean;
             case "NoneLit": return Types.None;
             case "Grouping": return this.checkExpr(expr.expr, expected);
+            case "TupleLit": {
+                const target = unwrapOptional(expected);
+                const expectedElems = target?.kind === "Tuple" && target.elements.length === expr.elements.length
+                    ? target.elements
+                    : undefined;
+                const elements = expr.elements.map((el, i) => {
+                    const exp = expectedElems?.[i];
+                    const t = this.checkExpr(el, exp);
+                    if (t.kind === "Primitive" && (t.name === "Void" || t.name === "Never")) {
+                        throw new TypeCheckError(`Tuple element cannot have type '${t.name}'.`, expr.token);
+                    }
+                    if (!exp && t.kind === "Primitive" && t.name === "None") {
+                        throw new TypeCheckError("Cannot infer type of 'None' inside a tuple; add an explicit tuple type annotation.", expr.token);
+                    }
+                    if (exp) {
+                        if (!isAssignable(t, exp, this.conformsTo)) {
+                            throw new TypeCheckError(`Tuple element ${i} of type '${typeToString(t)}' is not assignable to '${typeToString(exp)}'.`, expr.token);
+                        }
+                        this.recordCoercion(el, t, exp);
+                        return exp;
+                    }
+                    return t;
+                });
+                return { kind: "Tuple", elements };
+            }
             case "VectorLit": {
                 const target = unwrapOptional(expected);
                 const expectedElem = target?.kind === "Vector" ? target.element : undefined;
@@ -2678,6 +2789,24 @@ export class TypeChecker {
                     }
                     else {
                         const objType = this.checkExpr(expr.target.object);
+                        if (objType.kind === "Tuple") {
+                            if (!/^\d+$/.test(prop)) {
+                                throw new TypeCheckError(`Cannot assign to property '.${prop}' of tuple '${typeToString(objType)}'.`, expr.target.name);
+                            }
+                            const idx = Number(prop);
+                            if (idx < 0 || idx >= objType.elements.length) {
+                                throw new TypeCheckError(`Tuple index '.${prop}' out of bounds for '${typeToString(objType)}'.`, expr.target.name);
+                            }
+                            this.checkMutableTarget(expr.target.object, "assign to element of", expr.token);
+                            const elemType = objType.elements[idx];
+                            this.exprTypes.set(expr.target, elemType);
+                            const valueType = this.checkExpr(expr.value, elemType);
+                            if (!isAssignable(valueType, elemType, this.conformsTo)) {
+                                throw new TypeCheckError(`Cannot assign '${typeToString(valueType)}' to tuple element of type '${typeToString(elemType)}'.`, expr.token);
+                            }
+                            this.recordCoercion(expr.value, valueType, elemType);
+                            return elemType;
+                        }
                         if (objType.kind !== "Struct") {
                             throw new TypeCheckError(`Cannot assign to property of non-struct type '${typeToString(objType)}'.`, expr.token);
                         }
@@ -3011,7 +3140,10 @@ export class TypeChecker {
                 };
                 this.loopStack.push(loop);
                 try {
-                    if (expr.identifier.type !== TokenType.UNDERLINE) {
+                    if (expr.destruct) {
+                        this.bindDestructTarget(expr.destruct, elemType, true);
+                    }
+                    else if (expr.identifier.type !== TokenType.UNDERLINE) {
                         this.scope.define(expr.identifier.lexeme, { type: elemType, isConst: true });
                         this.recordHover(expr.identifier, "variable", `const ${expr.identifier.lexeme}: ${typeToString(elemType)}`);
                     }
@@ -3156,6 +3288,12 @@ export class TypeChecker {
                 ...(node.inoutParams ? { inoutParams: node.inoutParams } : {}),
                 returnType: this.resolveTypeNode(node.returnType, true),
                 ...(node.throwsType ? { throwsType: this.resolveErrorType(node.throwsType) } : {}),
+            };
+        }
+        else if (node.kind === "TupleType") {
+            base = {
+                kind: "Tuple",
+                elements: node.elements.map((el) => this.resolveTypeNode(el)),
             };
         }
         else {
@@ -3497,6 +3635,18 @@ export class TypeChecker {
                 }
                 return;
             }
+            case "TuplePat": {
+                if (subjectType.kind !== "Tuple") {
+                    throw new TypeCheckError(`Tuple pattern cannot match value of type '${typeToString(subjectType)}'.`, pat.token);
+                }
+                if (subjectType.elements.length !== pat.elements.length) {
+                    throw new TypeCheckError(`Tuple pattern expects ${pat.elements.length} element(s), got ${subjectType.elements.length} in '${typeToString(subjectType)}'.`, pat.token);
+                }
+                for (let i = 0; i < pat.elements.length; i++) {
+                    this.checkPattern(pat.elements[i], subjectType.elements[i], bindings, inOrPat);
+                }
+                return;
+            }
             case "OrPat": {
                 for (const sub of pat.patterns) {
                     this.checkPattern(sub, subjectType, bindings, true);
@@ -3539,6 +3689,10 @@ export class TypeChecker {
                     return fType !== undefined && this.isPatternIrrefutable(fp.pattern, fType);
                 });
             }
+            case "TuplePat":
+                return (subjectType.kind === "Tuple" &&
+                    subjectType.elements.length === pat.elements.length &&
+                    pat.elements.every((p, i) => this.isPatternIrrefutable(p, subjectType.elements[i])));
             case "OrPat":
                 return pat.patterns.some((p) => this.isPatternIrrefutable(p, subjectType));
             default:
@@ -3920,13 +4074,22 @@ export class TypeChecker {
             }
             throw new TypeCheckError(`Enum '${objType.name}' has no method '${prop}'.`, expr.name);
         }
+        if (objType.kind === "Tuple" && /^\d+$/.test(prop)) {
+            const idx = Number(prop);
+            if (idx < 0 || idx >= objType.elements.length) {
+                throw new TypeCheckError(`Tuple index '.${prop}' out of bounds for ${objType.elements.length}-element tuple '${typeToString(objType)}'.`, expr.name);
+            }
+            const elemType = objType.elements[idx];
+            this.recordHover(expr.name, "field", `${typeToString(objType)}.${prop}: ${typeToString(elemType)}`);
+            return elemType;
+        }
         const builtinInfo = lookupBuiltinMemberInfo(objType, prop);
         if (builtinInfo) {
             if (builtinInfo.mutating) {
                 this.checkMutableTarget(expr.object, `call mutating method '${prop}' on`, expr.name);
             }
             this.recordHover(expr.name, builtinInfo.type.kind === "Function" ? "method" : "property", `${typeToString(objType)}.${prop}: ${typeToString(builtinInfo.type)}`, builtinInfo.doc);
-            if ((prop === "map" || prop === "flatMap" || prop === "reduce") &&
+            if ((prop === "map" || prop === "flatMap" || prop === "reduce" || prop === "zip") &&
                 (objType.kind === "List" || objType.kind === "Vector" || objType.kind === "Matrix" || objType.kind === "Set")) {
                 throw new TypeCheckError(`Generic method '${prop}' must be called directly (e.g. 'xs.${prop}(...)').`, expr.name);
             }
@@ -4251,6 +4414,13 @@ export class TypeChecker {
                         if (field.isConst) {
                             throw new TypeCheckError(`Cannot ${action} immutable constant field '${objType.name}.${expr.name.lexeme}'.`, token);
                         }
+                        this.checkMutableTarget(expr.object, action, token);
+                        return;
+                    }
+                }
+                if (objType?.kind === "Tuple" && /^\d+$/.test(expr.name.lexeme)) {
+                    const idx = Number(expr.name.lexeme);
+                    if (idx >= 0 && idx < objType.elements.length) {
                         this.checkMutableTarget(expr.object, action, token);
                         return;
                     }

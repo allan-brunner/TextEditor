@@ -77,32 +77,33 @@ export var OpCode;
     OpCode[OpCode["BUILD_MAP"] = 58] = "BUILD_MAP";
     OpCode[OpCode["BUILD_VEC"] = 59] = "BUILD_VEC";
     OpCode[OpCode["BUILD_MAT"] = 60] = "BUILD_MAT";
-    OpCode[OpCode["INDEX_GET"] = 61] = "INDEX_GET";
-    OpCode[OpCode["INDEX_SET"] = 62] = "INDEX_SET";
-    OpCode[OpCode["SLICE"] = 63] = "SLICE";
-    OpCode[OpCode["ITER_INIT"] = 64] = "ITER_INIT";
-    OpCode[OpCode["ITER_NEXT"] = 65] = "ITER_NEXT";
+    OpCode[OpCode["BUILD_TUPLE"] = 61] = "BUILD_TUPLE";
+    OpCode[OpCode["INDEX_GET"] = 62] = "INDEX_GET";
+    OpCode[OpCode["INDEX_SET"] = 63] = "INDEX_SET";
+    OpCode[OpCode["SLICE"] = 64] = "SLICE";
+    OpCode[OpCode["ITER_INIT"] = 65] = "ITER_INIT";
+    OpCode[OpCode["ITER_NEXT"] = 66] = "ITER_NEXT";
     // Functions and structs
-    OpCode[OpCode["CLOSURE"] = 66] = "CLOSURE";
-    OpCode[OpCode["CALL"] = 67] = "CALL";
-    OpCode[OpCode["RETURN"] = 68] = "RETURN";
-    OpCode[OpCode["CLONE"] = 69] = "CLONE";
-    OpCode[OpCode["MAKE_INOUT"] = 70] = "MAKE_INOUT";
-    OpCode[OpCode["STRUCT"] = 71] = "STRUCT";
-    OpCode[OpCode["TRAIT"] = 72] = "TRAIT";
-    OpCode[OpCode["ENUM"] = 73] = "ENUM";
-    OpCode[OpCode["BUILD_ENUM"] = 74] = "BUILD_ENUM";
-    OpCode[OpCode["IS_VARIANT"] = 75] = "IS_VARIANT";
-    OpCode[OpCode["GET_VARIANT_FIELD"] = 76] = "GET_VARIANT_FIELD";
-    OpCode[OpCode["ATTACH_TRAIT"] = 77] = "ATTACH_TRAIT";
-    OpCode[OpCode["METHOD"] = 78] = "METHOD";
-    OpCode[OpCode["STATIC_METHOD"] = 79] = "STATIC_METHOD";
-    OpCode[OpCode["FIELD_INIT"] = 80] = "FIELD_INIT";
-    OpCode[OpCode["GET_PROP"] = 81] = "GET_PROP";
-    OpCode[OpCode["SET_PROP"] = 82] = "SET_PROP";
-    OpCode[OpCode["CONSTRUCT"] = 83] = "CONSTRUCT";
-    OpCode[OpCode["INVOKE"] = 84] = "INVOKE";
-    OpCode[OpCode["IMPORT_BUILTIN"] = 85] = "IMPORT_BUILTIN";
+    OpCode[OpCode["CLOSURE"] = 67] = "CLOSURE";
+    OpCode[OpCode["CALL"] = 68] = "CALL";
+    OpCode[OpCode["RETURN"] = 69] = "RETURN";
+    OpCode[OpCode["CLONE"] = 70] = "CLONE";
+    OpCode[OpCode["MAKE_INOUT"] = 71] = "MAKE_INOUT";
+    OpCode[OpCode["STRUCT"] = 72] = "STRUCT";
+    OpCode[OpCode["TRAIT"] = 73] = "TRAIT";
+    OpCode[OpCode["ENUM"] = 74] = "ENUM";
+    OpCode[OpCode["BUILD_ENUM"] = 75] = "BUILD_ENUM";
+    OpCode[OpCode["IS_VARIANT"] = 76] = "IS_VARIANT";
+    OpCode[OpCode["GET_VARIANT_FIELD"] = 77] = "GET_VARIANT_FIELD";
+    OpCode[OpCode["ATTACH_TRAIT"] = 78] = "ATTACH_TRAIT";
+    OpCode[OpCode["METHOD"] = 79] = "METHOD";
+    OpCode[OpCode["STATIC_METHOD"] = 80] = "STATIC_METHOD";
+    OpCode[OpCode["FIELD_INIT"] = 81] = "FIELD_INIT";
+    OpCode[OpCode["GET_PROP"] = 82] = "GET_PROP";
+    OpCode[OpCode["SET_PROP"] = 83] = "SET_PROP";
+    OpCode[OpCode["CONSTRUCT"] = 84] = "CONSTRUCT";
+    OpCode[OpCode["INVOKE"] = 85] = "INVOKE";
+    OpCode[OpCode["IMPORT_BUILTIN"] = 86] = "IMPORT_BUILTIN";
 })(OpCode || (OpCode = {}));
 export const OPCODE_INFO = {
     [OpCode.CONST]: { name: "CONST", operands: "const16" },
@@ -166,6 +167,7 @@ export const OPCODE_INFO = {
     [OpCode.BUILD_MAP]: { name: "BUILD_MAP", operands: "u16" },
     [OpCode.BUILD_VEC]: { name: "BUILD_VEC", operands: "u16" },
     [OpCode.BUILD_MAT]: { name: "BUILD_MAT", operands: "u16_u16" },
+    [OpCode.BUILD_TUPLE]: { name: "BUILD_TUPLE", operands: "u16" },
     [OpCode.INDEX_GET]: { name: "INDEX_GET", operands: "u8" },
     [OpCode.INDEX_SET]: { name: "INDEX_SET", operands: "u8" },
     [OpCode.SLICE]: { name: "SLICE", operands: "u8" },

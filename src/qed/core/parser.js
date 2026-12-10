@@ -1,5 +1,6 @@
 import { TokenType } from "./token.js";
-import { ParseError } from "./diagnostics.js";
+import { tokenize } from "./lexer.js";
+import { LexerError, ParseError } from "./diagnostics.js";
 var Precedence;
 (function (Precedence) {
     Precedence[Precedence["LOGIC_OR"] = 1] = "LOGIC_OR";
@@ -488,9 +489,47 @@ export class Parser {
             ...(opts?.isMutating ? { isMutating: opts.isMutating } : {}),
         };
     }
+    parseDestructTarget() {
+        if (this.match(TokenType.LEFT_PAREN)) {
+            const lparen = this.previous();
+            const elements = [];
+            if (!this.check(TokenType.RIGHT_PAREN)) {
+                do {
+                    if (this.check(TokenType.RIGHT_PAREN))
+                        break;
+                    elements.push(this.parseDestructTarget());
+                } while (this.match(TokenType.COMMA));
+            }
+            this.consume(TokenType.RIGHT_PAREN, "Expected ')' after destructuring pattern.");
+            if (elements.length < 2) {
+                throw new ParseError("Tuple destructuring must have at least 2 elements.", lparen);
+            }
+            return { kind: "DestructTuple", elements, token: lparen };
+        }
+        if (this.match(TokenType.UNDERLINE)) {
+            return { kind: "DestructWildcard", token: this.previous() };
+        }
+        const name = this.consume(TokenType.IDENT, "Expected variable name or '_' in destructuring pattern.");
+        return { kind: "DestructIdent", name };
+    }
     parseVarDecl(isConst, opts) {
-        const docComment = opts?.leadingDoc ?? this.previous().docComment;
+        const keywordTok = this.previous();
+        const docComment = opts?.leadingDoc ?? keywordTok.docComment;
         const keyword = isConst ? "const" : "let";
+        if (this.check(TokenType.LEFT_PAREN)) {
+            if (opts) {
+                throw new ParseError("Tuple destructuring is not allowed in struct or enum fields.", this.peek());
+            }
+            const target = this.parseDestructTarget();
+            let typeAnnotation;
+            if (this.match(TokenType.COLON)) {
+                typeAnnotation = this.parseType();
+            }
+            this.consume(TokenType.EQUAL, "Destructuring declaration requires an initializer '='.");
+            const initializer = this.parseExpression();
+            this.consume(TokenType.SEMICOLON, "Expected ';' after destructuring declaration.");
+            return { kind: "DestructDecl", isConst, target, typeAnnotation, initializer, token: keywordTok };
+        }
         const name = this.consume(TokenType.IDENT, `Expected identifier after '${keyword}'.`);
         let typeAnnotation;
         if (this.match(TokenType.COLON)) {
@@ -596,6 +635,9 @@ export class Parser {
             const hasInout = inoutParams.some(Boolean);
             if (params.length === 1 && !hasInout && !this.check(TokenType.THIN_ARROW)) {
                 return params[0];
+            }
+            if (params.length >= 2 && !hasInout && !this.check(TokenType.THIN_ARROW)) {
+                return { kind: "TupleType", elements: params, optional: false };
             }
             this.consume(TokenType.THIN_ARROW, "Expected '->' after function type params.");
             const returnType = this.parseType();
@@ -1026,8 +1068,26 @@ export class Parser {
                 expr = { kind: "PostfixUnary", operator: this.previous(), operand: expr };
             }
             else if (this.match(TokenType.DOT)) {
-                const name = this.consume(TokenType.IDENT, "Expected property or method name after '.'.");
-                expr = { kind: "MemberAccess", object: expr, name };
+                if (this.match(TokenType.INT_LIT)) {
+                    expr = { kind: "MemberAccess", object: expr, name: this.previous() };
+                }
+                else if (this.check(TokenType.FLOAT_LIT) && /^\d+\.\d+$/.test(this.peek().lexeme)) {
+                    const tok = this.advance();
+                    const [first, second] = tok.lexeme.split(".");
+                    const tokA = { type: TokenType.INT_LIT, lexeme: first, line: tok.line, column: tok.column };
+                    const tokB = {
+                        type: TokenType.INT_LIT,
+                        lexeme: second,
+                        line: tok.line,
+                        column: tok.column + first.length + 1,
+                    };
+                    expr = { kind: "MemberAccess", object: expr, name: tokA };
+                    expr = { kind: "MemberAccess", object: expr, name: tokB };
+                }
+                else {
+                    const name = this.consume(TokenType.IDENT, "Expected property or method name after '.'.");
+                    expr = { kind: "MemberAccess", object: expr, name };
+                }
             }
             else if ((this.check(TokenType.PLUS_PLUS) || this.check(TokenType.MINUS_MINUS)) &&
                 this.peek().line === this.previous().line) {
@@ -1207,9 +1267,23 @@ export class Parser {
     }
     parseSinglePattern() {
         if (this.match(TokenType.LEFT_PAREN)) {
-            const inner = this.parsePattern();
+            const lparen = this.previous();
+            const first = this.parsePattern();
+            if (this.match(TokenType.COMMA)) {
+                const elements = [first];
+                while (!this.check(TokenType.RIGHT_PAREN) && !this.isAtEnd()) {
+                    elements.push(this.parsePattern());
+                    if (!this.match(TokenType.COMMA))
+                        break;
+                }
+                this.consume(TokenType.RIGHT_PAREN, "Expected ')' after tuple pattern.");
+                if (elements.length < 2) {
+                    throw new ParseError("Tuple patterns must have at least 2 elements.", lparen);
+                }
+                return { kind: "TuplePat", elements, token: lparen };
+            }
             this.consume(TokenType.RIGHT_PAREN, "Expected ')' after pattern.");
-            return inner;
+            return first;
         }
         if (this.match(TokenType.UNDERLINE)) {
             const token = this.previous();
@@ -1326,8 +1400,7 @@ export class Parser {
         }
         return { kind: "Try", body, catches, finallyBlock, token };
     }
-    decodeStringLiteral(token) {
-        const raw = token.lexeme.slice(1, -1);
+    decodeStringSegment(raw, token) {
         let out = "";
         for (let i = 0; i < raw.length; i++) {
             if (raw[i] !== "\\") {
@@ -1342,6 +1415,9 @@ export class Parser {
                     break;
                 case "\\":
                     out += "\\";
+                    break;
+                case "$":
+                    out += "$";
                     break;
                 case "n":
                     out += "\n";
@@ -1366,6 +1442,141 @@ export class Parser {
         }
         return out;
     }
+    parseStringLiteral(token) {
+        const raw = token.lexeme.slice(1, -1);
+        const parts = [];
+        let segStart = 0;
+        let curLine = token.line;
+        let curCol = token.column + 1;
+        let hasInterp = false;
+        const advancePos = (ch) => {
+            if (ch === "\n") {
+                curLine++;
+                curCol = 1;
+            }
+            else {
+                curCol++;
+            }
+        };
+        let i = 0;
+        while (i < raw.length) {
+            if (raw[i] === "\\") {
+                advancePos(raw[i]);
+                i++;
+                if (i < raw.length) {
+                    advancePos(raw[i]);
+                    i++;
+                }
+                continue;
+            }
+            if (raw[i] === "$" && raw[i + 1] === "{") {
+                hasInterp = true;
+                if (i > segStart) {
+                    const text = this.decodeStringSegment(raw.slice(segStart, i), token);
+                    if (text.length > 0)
+                        parts.push({ kind: "StringLit", value: text, token });
+                }
+                const openLine = curLine;
+                const openCol = curCol;
+                advancePos("$");
+                advancePos("{");
+                i += 2;
+                const exprStartIdx = i;
+                const exprStartLine = curLine;
+                const exprStartCol = curCol;
+                const scanNestedStr = () => {
+                    while (i < raw.length) {
+                        if (raw[i] === "\\") {
+                            advancePos(raw[i++]);
+                            if (i < raw.length)
+                                advancePos(raw[i++]);
+                            continue;
+                        }
+                        if (raw[i] === "$" && raw[i + 1] === "{") {
+                            advancePos(raw[i++]);
+                            advancePos(raw[i++]);
+                            scanBraces();
+                            continue;
+                        }
+                        if (raw[i] === '"') {
+                            advancePos(raw[i++]);
+                            return;
+                        }
+                        advancePos(raw[i++]);
+                    }
+                };
+                const scanBraces = () => {
+                    let depth = 1;
+                    while (i < raw.length && depth > 0) {
+                        if (raw[i] === '"') {
+                            advancePos(raw[i++]);
+                            scanNestedStr();
+                            continue;
+                        }
+                        if (raw[i] === "/" && raw[i + 1] === "/") {
+                            while (i < raw.length && raw[i] !== "\n")
+                                advancePos(raw[i++]);
+                            continue;
+                        }
+                        if (raw[i] === "{")
+                            depth++;
+                        else if (raw[i] === "}")
+                            depth--;
+                        advancePos(raw[i++]);
+                    }
+                    return depth === 0;
+                };
+                if (!scanBraces()) {
+                    throw new ParseError("Unterminated '${...}' interpolation in string literal.", {
+                        ...token,
+                        line: openLine,
+                        column: openCol,
+                        lexeme: "${",
+                    });
+                }
+                const exprSrc = raw.slice(exprStartIdx, i - 1);
+                if (exprSrc.trim().length === 0) {
+                    throw new ParseError("Empty interpolation '${}' in string literal.", {
+                        ...token,
+                        line: openLine,
+                        column: openCol,
+                        lexeme: "${}",
+                    });
+                }
+                let subTokens;
+                try {
+                    subTokens = tokenize(exprSrc);
+                }
+                catch (err) {
+                    if (err instanceof LexerError) {
+                        const shiftedLine = exprStartLine + err.line - 1;
+                        const shiftedCol = err.line === 1 ? exprStartCol + err.column - 1 : err.column;
+                        throw new ParseError(err.message, { ...token, line: shiftedLine, column: shiftedCol });
+                    }
+                    throw err;
+                }
+                const shifted = subTokens.map((t) => ({
+                    ...t,
+                    line: exprStartLine + t.line - 1,
+                    column: t.line === 1 ? exprStartCol + t.column - 1 : t.column,
+                }));
+                parts.push(new Parser(shifted).parseExpression());
+                segStart = i;
+                continue;
+            }
+            advancePos(raw[i]);
+            i++;
+        }
+        if (!hasInterp) {
+            return { kind: "StringLit", value: this.decodeStringSegment(raw, token), token };
+        }
+        if (segStart < raw.length) {
+            const tail = this.decodeStringSegment(raw.slice(segStart), token);
+            if (tail.length > 0)
+                parts.push({ kind: "StringLit", value: tail, token });
+        }
+        return { kind: "StringInterp", parts, token };
+    }
     parsePrimary() {
         if (this.match(TokenType.INT_LIT)) {
             const token = this.previous();
@@ -1382,7 +1593,7 @@ export class Parser {
         }
         if (this.match(TokenType.STRING_LIT)) {
             const token = this.previous();
-            return { kind: "StringLit", value: this.decodeStringLiteral(token), token };
+            return this.parseStringLiteral(token);
         }
         if (this.match(TokenType.TRUE) || this.match(TokenType.FALSE)) {
             const token = this.previous();
@@ -1412,9 +1623,23 @@ export class Parser {
             return { kind: "ThisExpr", token };
         }
         if (this.match(TokenType.LEFT_PAREN)) {
-            const expr = this.withBraceInitAllowed(true, () => this.withLambdaAllowed(true, () => this.parseExpression()));
+            const lparen = this.previous();
+            const first = this.withBraceInitAllowed(true, () => this.withLambdaAllowed(true, () => this.parseExpression()));
+            if (this.match(TokenType.COMMA)) {
+                const elements = [first];
+                while (!this.check(TokenType.RIGHT_PAREN) && !this.isAtEnd()) {
+                    elements.push(this.withBraceInitAllowed(true, () => this.withLambdaAllowed(true, () => this.parseExpression())));
+                    if (!this.match(TokenType.COMMA))
+                        break;
+                }
+                this.consume(TokenType.RIGHT_PAREN, "Expected ')' after tuple elements.");
+                if (elements.length < 2) {
+                    throw new ParseError("Tuples must have at least 2 elements.", lparen);
+                }
+                return { kind: "TupleLit", elements, token: lparen };
+            }
             this.consume(TokenType.RIGHT_PAREN, "Expected ')' after expression.");
-            return { kind: "Grouping", expr };
+            return { kind: "Grouping", expr: first };
         }
         if (this.match(TokenType.IF)) {
             return this.parseIfExpr();
@@ -1435,11 +1660,19 @@ export class Parser {
         }
         if (this.match(TokenType.FOR)) {
             const token = this.previous();
-            if (!this.match(TokenType.IDENT, TokenType.UNDERLINE)) {
-                const tok = this.peek();
-                throw new ParseError(`Expected identifier or '_' after 'for'.`, tok);
+            let identifier;
+            let destruct;
+            if (this.check(TokenType.LEFT_PAREN)) {
+                identifier = this.peek();
+                destruct = this.parseDestructTarget();
             }
-            const identifier = this.previous();
+            else if (this.match(TokenType.IDENT, TokenType.UNDERLINE)) {
+                identifier = this.previous();
+            }
+            else {
+                const tok = this.peek();
+                throw new ParseError(`Expected identifier, '_', or tuple pattern after 'for'.`, tok);
+            }
             this.consume(TokenType.IN, "Expected 'in' after identifier in for expression.");
             const expr = this.withBraceInitAllowed(false, () => this.withLambdaAllowed(false, () => this.parseExpression()));
             let block;
@@ -1450,8 +1683,7 @@ export class Parser {
                 this.consume(TokenType.FAT_ARROW, "Expected '{' or '=>' after for loop condition.");
                 block = this.parseExpression();
             }
-            ;
-            return { kind: "For", identifier, expr, block, token };
+            return { kind: "For", identifier, ...(destruct ? { destruct } : {}), expr, block, token };
         }
         if (this.match(TokenType.MATCH)) {
             const token = this.previous();
