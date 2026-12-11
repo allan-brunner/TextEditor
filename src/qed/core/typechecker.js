@@ -1,12 +1,13 @@
 import { TokenType } from "./token.js";
 import { Scope } from "./scope.js";
 import { Types, commonType, inoutModesEqual, isAssignable, isThrowsCompatible, isInteger, isNumeric, isOrdered, isOrderedNumeric, mangleFuncName, optionalOf, paramsEqual, promoteNumeric, typeEquals, typeToString, unwrapOptional, isRepresentationSubtype } from "./types.js";
-import { BUILTIN_MODULES, BUILTIN_MODULE_DOCS, BUILTIN_TYPE_DOCS, COLLECTION_CONSTRUCTOR_DOCS, lookupBuiltinMemberInfo } from "./builtins.js";
+import { BUILTIN_MODULES, BUILTIN_MODULE_DOCS, BUILTIN_TYPE_DOCS, COLLECTION_CONSTRUCTOR_DOCS, lookupBuiltinMemberInfo, isBuiltinEntry } from "./builtins.js";
 import { QEDError, TypeCheckError } from "./diagnostics.js";
 import { BUILTIN_ERRORS, SYNTH_TOKEN, } from "./typechecker/model.js";
 import { createInitTracker, findInitTracker, recordHoistedRef, recordVarRead, validateInitOrder, } from "./typechecker/init_order.js";
 import { checkBinary, validateOperatorDecl } from "./typechecker/binary.js";
 import { checkPattern, findMissingMatchCases, } from "./typechecker/patterns.js";
+import { isProvablySafeBuiltinCall, isProvablySafeBuiltinMember } from "./typechecker/math_bounds.js";
 export * from "./typechecker/model.js";
 export class TypeChecker {
     scope = new Scope();
@@ -2397,8 +2398,11 @@ export class TypeChecker {
                             if (chosen.returnType === undefined) {
                                 throw new TypeCheckError(`Function '${expr.object.name}' is referenced before its return type is inferred; add an explicit return type.`, expr.object.token);
                             }
-                            if (chosen.throwsType)
+                            const safeBuiltin = isBuiltinEntry(expr.object.name, entry) &&
+                                isProvablySafeBuiltinCall(expr.object.name, expr.args, this.exprTypes);
+                            if (chosen.throwsType && !safeBuiltin) {
                                 this.recordThrownError(chosen.throwsType, expr.token);
+                            }
                             this.resolvedNames.set(expr.object, chosen.mangledName);
                             this.recordHover(expr.object.token, "function", this.formatOverloadSig(expr.object.name, chosen), chosen.doc);
                             recordHoistedRef(this.initStack, this.enclosingHoisted, `fn:${chosen.mangledName}`, expr.object.name, owner, expr.object.token);
@@ -2519,9 +2523,17 @@ export class TypeChecker {
                 if (callee.kind !== "Function") {
                     throw new TypeCheckError(`Cannot call value of non-function type '${typeToString(callee)}'.`, expr.token);
                 }
-                if (callee.throwsType)
-                    this.recordThrownError(callee.throwsType, expr.token);
                 this.checkCallArgs(expr.args, callee.params, "function", expr.token, callee.inoutParams);
+                const safeBuiltin = expr.object.kind === "Identifier" &&
+                    (() => {
+                        const entry = this.scope.lookup(expr.object.name);
+                        return Boolean(entry &&
+                            isBuiltinEntry(expr.object.name, entry) &&
+                            isProvablySafeBuiltinCall(expr.object.name, expr.args, this.exprTypes));
+                    })();
+                if (callee.throwsType && !safeBuiltin) {
+                    this.recordThrownError(callee.throwsType, expr.token);
+                }
                 return callee.returnType;
             }
             case "InoutArg": throw new TypeCheckError("'inout' can only be used as a function call argument.", expr.token);
@@ -3668,7 +3680,14 @@ export class TypeChecker {
             if (builtinInfo.mutating) {
                 this.checkMutableTarget(expr.object, `call mutating method '${prop}' on`, expr.name);
             }
-            this.recordHover(expr.name, builtinInfo.type.kind === "Function" ? "method" : "property", `${typeToString(objType)}.${prop}: ${typeToString(builtinInfo.type)}`, builtinInfo.doc);
+            if (builtinInfo.throwsType &&
+                !isProvablySafeBuiltinMember(expr.object, objType, prop, this.exprTypes)) {
+                this.recordThrownError(builtinInfo.throwsType, expr.name);
+            }
+            const throwsStr = builtinInfo.throwsType
+                ? ` throws ${typeToString(builtinInfo.throwsType)}`
+                : "";
+            this.recordHover(expr.name, builtinInfo.type.kind === "Function" ? "method" : "property", `${typeToString(objType)}.${prop}: ${typeToString(builtinInfo.type)}${throwsStr}`, builtinInfo.doc);
             if ((prop === "map" || prop === "flatMap" || prop === "reduce" || prop === "zip") &&
                 (objType.kind === "List" || objType.kind === "Vector" || objType.kind === "Matrix" || objType.kind === "Set")) {
                 throw new TypeCheckError(`Generic method '${prop}' must be called directly (e.g. 'xs.${prop}(...)').`, expr.name);

@@ -71,10 +71,11 @@ export function buildMemberItems(objType, checker, currentStruct) {
     for (const builtin of getBuiltinMembers(objType)) {
         if (seen.has(builtin.name))
             continue;
+        const throwsStr = builtin.throwsType ? ` throws ${typeToString(builtin.throwsType)}` : "";
         items.push({
             label: builtin.name,
             kind: builtin.type.kind === "Function" ? "method" : "property",
-            detail: typeToString(builtin.type),
+            detail: `${typeToString(builtin.type)}${throwsStr}`,
             doc: builtin.doc,
             insertText: builtin.name,
             sortPriority: 2,
