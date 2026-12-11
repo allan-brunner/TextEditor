@@ -1450,7 +1450,9 @@ export class Compiler {
             case "While": {
                 const loc = locOf(expr.token);
                 const baseDepth = this.operandDepth;
+                const firstSlot = this.nextLocalSlot;
                 const loopStart = this.chunk.code.length;
+                this.chunk.emitOpU16(OpCode.CLOSE_UPVALUE, firstSlot, loc);
                 const loopCtx = {
                     startOffset: loopStart,
                     operandDepth: baseDepth,
@@ -1539,6 +1541,7 @@ export class Compiler {
                 this.beginScope();
                 try {
                     const iterSlot = this.allocTempSlot();
+                    const firstSlot = this.nextLocalSlot;
                     this.compileExpr(expr.expr);
                     this.chunk.emitOp(OpCode.ITER_INIT, loc);
                     this.chunk.emitOpU16(OpCode.SET_LOCAL, iterSlot, loc);
@@ -1549,6 +1552,7 @@ export class Compiler {
                         ? this.declareLocal(expr.identifier.lexeme)
                         : undefined;
                     const loopStart = this.chunk.code.length;
+                    this.chunk.emitOpU16(OpCode.CLOSE_UPVALUE, firstSlot, loc);
                     const loopCtx = {
                         startOffset: loopStart,
                         operandDepth: baseDepth,
