@@ -735,6 +735,11 @@ export class Parser {
                 return false;
         }
     }
+    breaksAfterBlock(expr) {
+        return (this.endsWithBlock(expr) &&
+            this.peek().line > this.previous().line &&
+            this.peek().type !== TokenType.DOT);
+    }
     parseExprStmt() {
         const expr = this.parseExpression();
         const hasSemicolon = this.match(TokenType.SEMICOLON);
@@ -745,6 +750,7 @@ export class Parser {
         const unreachable = [];
         let returnExpr = undefined;
         let terminated = false;
+        let jumped = false;
         const addStatement = (stmt) => {
             if (terminated) {
                 unreachable.push(stmt);
@@ -756,6 +762,7 @@ export class Parser {
                 stmt.kind === "ContinueStmt") {
                 statements.push(stmt);
                 terminated = true;
+                jumped = true;
                 return;
             }
             if (stmt.kind === "ExprStmt" && !stmt.hasSemicolon && !this.endsWithBlock(stmt.expr)) {
@@ -770,6 +777,14 @@ export class Parser {
         }
         while (!this.check(TokenType.RIGHT_BRACE) && !this.isAtEnd()) {
             const before = this.current;
+            const prevTok = this.previous();
+            const startTok = this.peek();
+            if (returnExpr !== undefined && !jumped && startTok.line > prevTok.line) {
+                this.recordError(new ParseError("Expected ';' after expression.", prevTok));
+                statements.push({ kind: "ExprStmt", expr: returnExpr, hasSemicolon: false });
+                returnExpr = undefined;
+                terminated = false;
+            }
             try {
                 addStatement(this.parseStatement());
             }
@@ -1001,7 +1016,7 @@ export class Parser {
     }
     parseTernary() {
         let expr = this.parsePrecedence(Precedence.LOGIC_OR);
-        if (this.match(TokenType.QUESTION)) {
+        if (!this.breaksAfterBlock(expr) && this.match(TokenType.QUESTION)) {
             const token = this.previous();
             const success = this.parseExpression();
             this.consume(TokenType.COLON, "Expected ':' after expression.");
@@ -1009,7 +1024,25 @@ export class Parser {
         }
         return expr;
     }
+    isCompoundAssignAhead() {
+        const first = this.peek();
+        const second = this.peekNext();
+        if (first.type === TokenType.DIV &&
+            second.type === TokenType.EQUAL &&
+            this.isAdjacent(first, second)) {
+            return true;
+        }
+        const third = this.tokens[this.current + 2];
+        return Boolean(third &&
+            third.type === TokenType.EQUAL &&
+            this.isAdjacent(first, second) &&
+            this.isAdjacent(second, third) &&
+            ((first.type === TokenType.LESS && second.type === TokenType.LESS) ||
+                (first.type === TokenType.GREATER && second.type === TokenType.GREATER)));
+    }
     peekBinaryOp(left) {
+        if (this.isCompoundAssignAhead())
+            return undefined;
         const first = this.peek();
         const second = this.peekNext();
         // Handle <, <=, <<
@@ -1096,6 +1129,8 @@ export class Parser {
     parsePrecedence(minPrec) {
         let left = this.parsePrefix();
         while (true) {
+            if (this.breaksAfterBlock(left))
+                break;
             const op = this.peekBinaryOp(left);
             if (!op || op.prec < minPrec)
                 break;
@@ -1134,6 +1169,8 @@ export class Parser {
     parsePostfix() {
         let expr = this.parsePrimary();
         while (true) {
+            if (this.breaksAfterBlock(expr))
+                break;
             if (this.match(TokenType.BANG)) {
                 expr = { kind: "PostfixUnary", operator: this.previous(), operand: expr };
             }

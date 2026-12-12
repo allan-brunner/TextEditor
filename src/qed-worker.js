@@ -1,6 +1,5 @@
 import { analyze } from "./qed/core/analyzer.js";
-import { tokenize } from "./qed/core/lexer.js";
-import { Parser } from "./qed/core/parser.js";
+import { createModuleLoader } from "./qed/core/module.js";
 import { Compiler } from "./qed/compiler/compiler.js";
 import { VM, RuntimeError } from "./qed/vm/vm.js";
 
@@ -8,11 +7,7 @@ self.onmessage = (e) => {
   const { entryFile, files, maxSteps = 5_000_000_000 } = e.data;
   const source = files[entryFile] ?? "";
 
-  const moduleLoader = (importPath) => {
-    const modSrc = files[importPath] ?? files[`${importPath}.qed`];
-    if (modSrc === undefined) return undefined;
-    return new Parser(tokenize(modSrc)).parseProgram();
-  };
+  const moduleLoader = createModuleLoader((file) => files[file]);
 
   const result = analyze(source, { file: entryFile, moduleLoader });
   if (!result.ok) {
@@ -51,14 +46,11 @@ self.onmessage = (e) => {
   const startTime = performance.now();
 
   try {
-    const proto = new Compiler().compileProgram(
-      result.ast,
-      false,
-      result
-    );
+    const proto = new Compiler().compileProgram(result.ast, false, result);
 
     const vm = new VM({
       maxSteps,
+      maxCallDepth: 50_000,
       stdout: (text) => {
         outBuffer += text;
         if (outBuffer.length >= 4096 || performance.now() - lastFlush >= 33) {

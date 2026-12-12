@@ -15,17 +15,20 @@ export function analyze(source, options = {}) {
         }
         throw err;
     }
+    const tagFile = (d) => d.file === undefined && options.file !== undefined
+        ? { ...d, file: options.file }
+        : d;
     const parsed = new Parser(tokens).parseProgram();
     for (const d of parsed.diagnostics) {
-        diagnostics.push(options.file ? { ...d, file: options.file } : d);
+        diagnostics.push(tagFile(d));
     }
     const checker = new TypeChecker({ moduleLoader: options.moduleLoader });
     const typeDiags = checker.checkProgram(parsed.stmts);
     for (const d of typeDiags) {
-        diagnostics.push(options.file ? { ...d, file: options.file } : d);
+        diagnostics.push(tagFile(d));
     }
     return {
-        ok: diagnostics.length === 0,
+        ok: !diagnostics.some((d) => d.severity === "error"),
         tokens,
         ast: parsed.stmts,
         exprTypes: checker.exprTypes,
