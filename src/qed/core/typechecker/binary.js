@@ -1,6 +1,21 @@
 import { TypeCheckError } from "../diagnostics.js";
 import { TokenType } from "../token.js";
 import { typeToString, promoteNumeric, Types, isNumeric, isInteger, promoteInteger, typeEquals, isOrderedNumeric, isOrdered, isAssignable } from "../types.js";
+export function canonicalOperatorName(token) {
+    switch (token.type) {
+        case TokenType.BANG_EQUAL: return "!=";
+        case TokenType.TILDE_EQUAL: return "~=";
+        case TokenType.LESS_EQUAL: return "<=";
+        case TokenType.GREATER_EQUAL: return ">=";
+        case TokenType.CROSS: return "cross";
+        case TokenType.UNION: return "union";
+        case TokenType.INTER: return "inter";
+        case TokenType.BACKSLASH: return "\\";
+        case TokenType.STAR: return "*";
+        case TokenType.NOT: return "!";
+        default: return token.lexeme;
+    }
+}
 export function checkBinary(op, left, right, conformsTo) {
     const fail = () => {
         throw new TypeCheckError(`Operator '${op.lexeme}' cannot be applied to '${typeToString(left)}' and '${typeToString(right)}'.`, op);
@@ -169,7 +184,7 @@ export function checkBinary(op, left, right, conformsTo) {
     }
 }
 export function validateOperatorDecl(ownerName, opToken, params, inoutParams) {
-    const op = opToken.lexeme;
+    const op = canonicalOperatorName(opToken);
     if (inoutParams?.some(Boolean)) {
         throw new TypeCheckError(`Operator '${op}' cannot have 'inout' parameters.`, opToken);
     }

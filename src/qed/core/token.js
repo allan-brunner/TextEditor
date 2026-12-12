@@ -26,6 +26,9 @@ export var TokenType;
     TokenType["BANG"] = "BANG";
     TokenType["NOT"] = "NOT";
     TokenType["BACKSLASH"] = "BACKSLASH";
+    TokenType["SQRT"] = "SQRT";
+    TokenType["NOT_IN"] = "NOT_IN";
+    TokenType["EMPTY_SET"] = "EMPTY_SET";
     // Bitwise operators
     TokenType["AMP"] = "AMP";
     TokenType["PIPE"] = "PIPE";

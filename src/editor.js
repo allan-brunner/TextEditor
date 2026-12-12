@@ -5,10 +5,68 @@ import { InputController } from "./controller/input.js";
 import { initHighlighter } from "./highlighters/index.js";
 import { saveDocument, deleteDocument } from "./storage.js";
 import { analyze } from "./qed/core/analyzer.js";
-import { tokenize } from "./qed/core/lexer.js";
-import { Parser } from "./qed/core/parser.js";
+import { createModuleLoader } from "./qed/core/modules.js";
 import { getHover, getCompletions } from "./qed/core/intellisense.js";
 import { QED_TUTORIALS } from "./tutorials.js";
+
+const MATH_SYMBOLS = [
+  // Quantifiers, logic & arrows
+  { cmd: "forall", aliases: ["all"], sym: "∀", kind: "keyword", detail: "∀  (for)", doc: "Loop / universal quantifier alias for `for` (`∀ x ∈ xs { ... }`).", priority: 0 },
+  { cmd: "in", aliases: [], sym: "∈", kind: "keyword", detail: "∈  (in)", doc: "Membership check or loop binder (`x ∈ S`, `∀ x ∈ xs`).", priority: 0 },
+  { cmd: "notin", aliases: [], sym: "∉", kind: "keyword", detail: "∉  (not in)", doc: "Negated membership check (`x ∉ S`, desugars to `¬(x in S)`).", priority: 0 },
+  { cmd: "and", aliases: ["land", "wedge"], sym: "∧", kind: "keyword", detail: "∧  (&&)", doc: "Logical conjunction (`a ∧ b`).", priority: 0 },
+  { cmd: "or", aliases: ["lor", "vee"], sym: "∨", kind: "keyword", detail: "∨  (||)", doc: "Logical disjunction (`a ∨ b`).", priority: 0 },
+  { cmd: "neg", aliases: ["not", "lnot"], sym: "¬", kind: "keyword", detail: "¬  (!)", doc: "Logical negation (`¬p`).", priority: 0 },
+  { cmd: "to", aliases: ["rarrow"], sym: "→", kind: "keyword", detail: "→  (->)", doc: "Function type arrow (`(ℝ) → ℝ`).", priority: 0 },
+  { cmd: "implies", aliases: ["Rightarrow", "Rarrow"], sym: "⇒", kind: "keyword", detail: "⇒  (=>)", doc: "Lambda, match arm, or expression-body arrow (`x ⇒ x ** 2`).", priority: 0 },
+
+  // Sets, comparisons & algebra
+  { cmd: "cup", aliases: ["union"], sym: "∪", kind: "keyword", detail: "∪  (union)", doc: "Set union (`A ∪ B`).", priority: 0 },
+  { cmd: "cap", aliases: ["inter"], sym: "∩", kind: "keyword", detail: "∩  (inter)", doc: "Set intersection (`A ∩ B`).", priority: 0 },
+  { cmd: "setminus", aliases: [], sym: "∖", kind: "keyword", detail: "∖  (\\)", doc: "Set difference (`A ∖ B`).", priority: 0 },
+  { cmd: "empty", aliases: ["emptyset"], sym: "∅", kind: "const", detail: "∅  (Set<T>)", doc: "Empty set literal (`let s: Set<ℤ> = ∅;`).", priority: 0 },
+  { cmd: "le", aliases: ["leq"], sym: "≤", kind: "keyword", detail: "≤  (<=)", doc: "Less than or equal (`a ≤ b`).", priority: 0 },
+  { cmd: "ge", aliases: ["geq"], sym: "≥", kind: "keyword", detail: "≥  (>=)", doc: "Greater than or equal (`a ≥ b`).", priority: 0 },
+  { cmd: "ne", aliases: ["neq"], sym: "≠", kind: "keyword", detail: "≠  (!=)", doc: "Not equal (`a ≠ b`).", priority: 0 },
+  { cmd: "approx", aliases: [], sym: "≈", kind: "keyword", detail: "≈  (~=)", doc: "Approximate equality (`a ≈ b ± 1e-6`).", priority: 0 },
+  { cmd: "pm", aliases: [], sym: "±", kind: "keyword", detail: "±  (within)", doc: "Tolerance operator for approximate equality (`a ≈ b ± tol`).", priority: 0 },
+  { cmd: "cdot", aliases: ["dot"], sym: "·", kind: "keyword", detail: "·  (*)", doc: "Scalar multiplication, dot product, or matrix product.", priority: 0 },
+  { cmd: "times", aliases: ["cross"], sym: "×", kind: "keyword", detail: "×  (cross)", doc: "3D vector cross product (`u × v`).", priority: 0 },
+  { cmd: "sqrt", aliases: [], sym: "√", kind: "keyword", detail: "√  (.sqrt)", doc: "Prefix square root (`√(x ** 2 + y ** 2)`).", priority: 0 },
+
+  // Number sets / types
+  { cmd: "R", aliases: ["RR"], sym: "ℝ", kind: "type", detail: "ℝ  (Double)", doc: "Real numbers (64-bit `Double`).", priority: 1 },
+  { cmd: "C", aliases: ["CC"], sym: "ℂ", kind: "type", detail: "ℂ  (Complex)", doc: "Complex numbers (`Complex`).", priority: 1 },
+  { cmd: "Z", aliases: ["ZZ"], sym: "ℤ", kind: "type", detail: "ℤ  (Int)", doc: "Integers (`Int`).", priority: 1 },
+
+  // Greek letters
+  ...[
+    ["pi", "π", "Archimedes' constant π ≈ 3.141592653589793."],
+    ["tau", "τ", "Full circle constant τ = 2π ≈ 6.283185307179586."],
+    ["theta", "θ"], ["alpha", "α"], ["beta", "β"], ["gamma", "γ"],
+    ["delta", "δ"], ["epsilon", "ε"], ["zeta", "ζ"], ["eta", "η"],
+    ["iota", "ι"], ["kappa", "κ"], ["lambda", "λ"], ["mu", "μ"],
+    ["nu", "ν"], ["xi", "ξ"], ["rho", "ρ"], ["sigma", "σ"],
+    ["upsilon", "υ"], ["phi", "φ"], ["chi", "χ"], ["psi", "ψ"], ["omega", "ω"],
+    ["Gamma", "Γ"], ["Delta", "Δ"], ["Theta", "Θ"], ["Lambda", "Λ"],
+    ["Xi", "Ξ"], ["Pi", "Π"], ["Sigma", "Σ"], ["Phi", "Φ"], ["Psi", "Ψ"], ["Omega", "Ω"],
+  ].map(([cmd, sym, doc]) => ({
+    cmd,
+    aliases: [],
+    sym,
+    kind: "const",
+    detail: sym,
+    doc: doc ?? `Greek letter \`${sym}\`.`,
+    priority: 2,
+  })),
+];
+
+const MATH_ABBREVS = Object.fromEntries(
+  MATH_SYMBOLS.flatMap((entry) => [
+    [entry.cmd, entry.sym],
+    ...entry.aliases.map((a) => [a, entry.sym]),
+  ]),
+);
 
 export class Editor {
   constructor(canvas) {
@@ -119,6 +177,135 @@ export class Editor {
     this.render();
   }
 
+  _isMathAbbrevAllowed(doc, lineIdx, col) {
+    const prevState = lineIdx > 0 ? doc.lineAt(lineIdx - 1).lastState : "normal";
+    if (prevState.startsWith("comment:") || prevState === "string") return false;
+
+    const before = doc.lineAt(lineIdx).content.slice(0, col);
+    const stack = [];
+    let inBlockComment = false;
+
+    for (let i = 0; i < before.length; i++) {
+      const ch = before[i];
+      const next = before[i + 1] ?? "";
+
+      if (inBlockComment) {
+        if (ch === "*" && next === "/") { inBlockComment = false; i++; }
+        continue;
+      }
+
+      const top = stack[stack.length - 1];
+      if (top === "str") {
+        if (ch === "\\") { i++; continue; }
+        if (ch === "$" && next === "{") { stack.push({ kind: "interp", depth: 1 }); i++; continue; }
+        if (ch === '"') stack.pop();
+        continue;
+      }
+
+      if (ch === "/" && next === "/") return false;
+      if (ch === "/" && next === "*") { inBlockComment = true; i++; continue; }
+      if (ch === '"') { stack.push("str"); continue; }
+      if (top && top.kind === "interp") {
+        if (ch === "{") top.depth++;
+        else if (ch === "}") {
+          top.depth--;
+          if (top.depth === 0) stack.pop();
+        }
+      }
+    }
+
+    return !inBlockComment && stack[stack.length - 1] !== "str";
+  }
+
+  _getMathSymbolCompletions(doc) {
+    const { line, col } = doc.cursor;
+    const before = doc.lineAt(line).content.slice(0, col);
+    const match = before.match(/(?:^|[^\\])\\([A-Za-z]*)$/);
+    if (!match) return null;
+
+    const query = match[1];
+    const backslashCol = col - (1 + query.length);
+    if (!this._isMathAbbrevAllowed(doc, line, backslashCol)) return null;
+
+    const lower = query.toLowerCase();
+    const ranked = [];
+
+    for (const entry of MATH_SYMBOLS) {
+      const names = [entry.cmd, ...entry.aliases];
+      let bestTier = Infinity;
+      let matchedName = entry.cmd;
+
+      if (!query) {
+        bestTier = 1;
+      } else {
+        for (const name of names) {
+          let tier = Infinity;
+          if (name === query) tier = 0;
+          else if (name.startsWith(query)) tier = 1;
+          else if (name.toLowerCase().startsWith(lower)) tier = 2;
+          else if (name.toLowerCase().includes(lower)) tier = 3;
+
+          if (tier < bestTier) {
+            bestTier = tier;
+            matchedName = name;
+          }
+        }
+      }
+
+      if (bestTier === Infinity) continue;
+      ranked.push({
+        tier: bestTier,
+        priority: entry.priority,
+        item: {
+          label: `\\${matchedName}`,
+          kind: entry.kind,
+          detail: entry.detail,
+          doc: entry.doc,
+          insertText: entry.sym,
+          sortPriority: entry.priority,
+        },
+      });
+    }
+
+    ranked.sort((a, b) => {
+      if (a.tier !== b.tier) return a.tier - b.tier;
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      return a.item.label.localeCompare(b.item.label);
+    });
+
+    return {
+      items: ranked.map((r) => r.item),
+      replaceStartCol: backslashCol + 1,
+      replaceEndCol: col + 1,
+      triggerKind: "symbol",
+    };
+  }
+
+  tryExpandMathAbbreviation() {
+    if (this.renamingTabId || this.currentLang !== "QED" || !this.activeDoc) {
+      return false;
+    }
+    const doc = this.activeDoc;
+    if (doc.inSelection) return false;
+
+    const { line, col } = doc.cursor;
+    const before = doc.lineAt(line).content.slice(0, col);
+    const match = before.match(/\\([A-Za-z]+)$/);
+    if (!match) return false;
+
+    const sym = MATH_ABBREVS[match[1]];
+    if (!sym) return false;
+
+    doc.inSelection = true;
+    doc.selection = {
+      start: { line, col: col - match[0].length },
+      end: { line, col },
+    };
+    doc.insertText(sym);
+    this.onDocumentChanged(line);
+    return true;
+  }
+
   insertText(text) {
     const doc = this.targetDoc;
     if (!doc || !text) return;
@@ -152,6 +339,8 @@ export class Editor {
           completionAction = { manual: true, delay: 0 };
         } else if (lastChar === '"' && /^\s*import\s+"$/.test(linePrefix)) {
           completionAction = { manual: true, delay: 0 };
+        } else if (/(?:^|[^\\])\\[A-Za-z]*$/.test(linePrefix)) {
+          completionAction = { manual: true, delay: 0 };
         } else if (/[a-zA-Z0-9_\u0370-\u03FF]/.test(lastChar)) {
           const wordMatch = linePrefix.match(/[a-zA-Z0-9_\u0370-\u03FF]+$/);
           const wordLen = wordMatch ? wordMatch[0].length : 0;
@@ -177,13 +366,7 @@ export class Editor {
   }
 
   createModuleLoader() {
-    return (importPath) => {
-      const doc =
-        this.documents.get(importPath) ??
-        this.documents.get(`${importPath}.qed`);
-      if (!doc) return undefined;
-      return new Parser(tokenize(doc.getText())).parseProgram();
-    };
+    return createModuleLoader((file) => this.documents.get(file)?.getText());
   }
 
   startRenameTab(id) {
@@ -423,15 +606,15 @@ export class Editor {
     }
 
     const doc = this.activeDoc;
-    const line = doc.cursor.line + 1;
-    const col = doc.cursor.col + 1;
-
-    const result = getCompletions(
-      doc.getText(),
-      line,
-      col,
-      this._getIntelliSenseOptions(),
-    );
+    const symbolResult = this._getMathSymbolCompletions(doc);
+    const result =
+      symbolResult ??
+      getCompletions(
+        doc.getText(),
+        doc.cursor.line + 1,
+        doc.cursor.col + 1,
+        this._getIntelliSenseOptions(),
+      );
 
     const prefixLen = result.replaceEndCol - result.replaceStartCol;
     if (

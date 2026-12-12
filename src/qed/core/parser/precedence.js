@@ -46,4 +46,6 @@ export const SINGLE_OVERLOADABLE_OPS = new Set([
     TokenType.EQUAL_EQUAL,
     TokenType.BANG_EQUAL,
     TokenType.TILDE_EQUAL,
+    TokenType.GREATER_EQUAL,
+    TokenType.LESS_EQUAL,
 ]);

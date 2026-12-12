@@ -5,7 +5,7 @@ import { BUILTIN_MODULES, BUILTIN_MODULE_DOCS, BUILTIN_TYPE_DOCS, COLLECTION_CON
 import { QEDError, TypeCheckError } from "./diagnostics.js";
 import { BUILTIN_ERRORS, SYNTH_TOKEN, } from "./typechecker/model.js";
 import { createInitTracker, findInitTracker, recordHoistedRef, recordVarRead, validateInitOrder, } from "./typechecker/init_order.js";
-import { checkBinary, validateOperatorDecl } from "./typechecker/binary.js";
+import { checkBinary, validateOperatorDecl, canonicalOperatorName } from "./typechecker/binary.js";
 import { checkPattern, findMissingMatchCases, } from "./typechecker/patterns.js";
 import { isProvablySafeBuiltinCall, isProvablySafeBuiltinMember } from "./typechecker/math_bounds.js";
 export * from "./typechecker/model.js";
@@ -540,7 +540,7 @@ export class TypeChecker {
                 }
                 else if (member.kind === "FuncDecl") {
                     const methodName = member.identifier.lexeme;
-                    const methodKey = member.isOperator ? `op$${methodName}` : methodName;
+                    const methodKey = member.isOperator ? `op$${canonicalOperatorName(member.identifier)}` : methodName;
                     const isStatic = Boolean(member.isStatic);
                     const isMutating = Boolean(member.isMutating);
                     if (methodName === "init" && (isStatic || isMutating)) {
@@ -639,7 +639,7 @@ export class TypeChecker {
                 }
                 else if (member.kind === "FuncDecl") {
                     const methodName = member.identifier.lexeme;
-                    const methodKey = member.isOperator ? `op$${methodName}` : methodName;
+                    const methodKey = member.isOperator ? `op$${canonicalOperatorName(member.identifier)}` : methodName;
                     const isStatic = Boolean(member.isStatic);
                     if (isStatic && (en.variants.has(methodName) || en.staticFields.has(methodName))) {
                         throw new TypeCheckError(`Duplicate static member '${methodName}' in enum '${en.name}'.`, member.identifier);
@@ -950,7 +950,7 @@ export class TypeChecker {
         return chosen;
     }
     resolveBinaryOperator(expr, op, left, right, leftExpr, rightExpr) {
-        const direct = this.lookupOperatorOverload(op.lexeme, [left, right], [leftExpr, rightExpr], op);
+        const direct = this.lookupOperatorOverload(canonicalOperatorName(op), [left, right], [leftExpr, rightExpr], op);
         if (direct) {
             this.resolvedOperators.set(expr, {
                 ownerName: direct.declaringStruct,
@@ -972,8 +972,7 @@ export class TypeChecker {
         return undefined;
     }
     resolveUnaryOperator(expr, op, operand, operandExpr) {
-        const lexeme = op.type === TokenType.NOT ? "!" : op.lexeme;
-        const found = this.lookupOperatorOverload(lexeme, [operand], [operandExpr], op);
+        const found = this.lookupOperatorOverload(canonicalOperatorName(op), [operand], [operandExpr], op);
         if (!found)
             return undefined;
         this.resolvedOperators.set(expr, {
@@ -1402,7 +1401,8 @@ export class TypeChecker {
         }
         const visibility = isMethod ? (stmt.visibility ?? "public") : "public";
         const inoutParams = this.extractInoutParams(stmt.params);
-        const methodKey = stmt.isOperator ? `op$${name}` : name;
+        const opName = stmt.isOperator ? canonicalOperatorName(stmt.identifier) : name;
+        const methodKey = stmt.isOperator ? `op$${opName}` : name;
         const mangledName = isMethod && !stmt.hasParens ? methodKey : mangleFuncName(methodKey, paramTypes, inoutParams);
         this.resolvedNames.set(stmt, mangledName);
         const prevMutating = this.inMutatingMethod;
@@ -1510,7 +1510,7 @@ export class TypeChecker {
         }
         const checkOpReturn = (ret) => {
             if (stmt.isOperator &&
-                (name === "==" || name === "!=" || name === "~=") &&
+                (opName === "==" || opName === "!=" || opName === "~=") &&
                 !(ret.kind === "Primitive" && ret.name === "Boolean")) {
                 throw new TypeCheckError(`Operator '${name}' must return 'Boolean', got '${typeToString(ret)}'.`, stmt.identifier);
             }
@@ -2191,6 +2191,11 @@ export class TypeChecker {
             case "SetLit": {
                 const target = unwrapOptional(expected);
                 const expectedElem = target?.kind === "Set" ? target.element : undefined;
+                if (expr.elements.length === 0) {
+                    if (expectedElem)
+                        return { kind: "Set", element: expectedElem };
+                    throw new TypeCheckError("Cannot infer element type of empty set '∅'; add a type annotation.", expr.token);
+                }
                 const element = this.checkHomogeneousElements(expr.elements, expectedElem, "Set", expr.token);
                 return { kind: "Set", element };
             }
@@ -3320,7 +3325,8 @@ export class TypeChecker {
                     throw new TypeCheckError(`Unknown type '${node.name.lexeme}'.`, node.name);
             }
             if (node.name.type !== TokenType.IDENT) {
-                const typeDoc = BUILTIN_TYPE_DOCS.get(node.name.lexeme);
+                const typeDoc = BUILTIN_TYPE_DOCS.get(node.name.lexeme) ??
+                    BUILTIN_TYPE_DOCS.get(typeToString(base));
                 if (typeDoc) {
                     this.recordHover(node.name, "type", `type ${typeToString(base)}`, typeDoc);
                 }

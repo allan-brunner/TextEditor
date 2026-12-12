@@ -39,7 +39,7 @@ export class QedHighlighter extends Highlighter {
       "union",
       "in",
       "within",
-      "super",
+      "with",
     ]);
     this.types = new Set([
       "Boolean",
@@ -59,6 +59,9 @@ export class QedHighlighter extends Highlighter {
       "Void",
     ]);
     this.literals = new Set(["true", "false", "None"]);
+    this.unicodeKeywords = new Set(["∀"]);
+    this.unicodeTypes = new Set(["ℝ", "ℂ", "ℤ"]);
+    this.unicodeLiterals = new Set(["∅"]);
   }
 
   tokenize(lineIdx) {
@@ -210,6 +213,22 @@ export class QedHighlighter extends Highlighter {
         else if (this.types.has(word)) type = "type";
         else if (this.literals.has(word)) type = "literal";
         tokens.push({ val: word, type });
+        continue;
+      }
+
+      if (this.unicodeKeywords.has(ch)) {
+        tokens.push({ val: ch, type: "keyword" });
+        i++;
+        continue;
+      }
+      if (this.unicodeTypes.has(ch)) {
+        tokens.push({ val: ch, type: "type" });
+        i++;
+        continue;
+      }
+      if (this.unicodeLiterals.has(ch)) {
+        tokens.push({ val: ch, type: "literal" });
+        i++;
         continue;
       }
 

@@ -356,13 +356,18 @@ export class InputController {
           this.editor.toggleConsole();
         } else if (hit.type === "clear_console") {
           this.editor.clearConsole();
-        } else if (hit.type === "console_error" || hit.type === "console_body") {
+        } else if (
+          hit.type === "console_error" ||
+          hit.type === "console_body"
+        ) {
           if (this.editor.bottomTab === "plot") {
             const pr = this.editor.renderer.plotRect;
             if (
               pr &&
-              x >= pr.x && x <= pr.x + pr.w &&
-              y >= pr.y && y <= pr.y + pr.h
+              x >= pr.x &&
+              x <= pr.x + pr.w &&
+              y >= pr.y &&
+              y <= pr.y + pr.h
             ) {
               this.panningPlot = true;
               this.lastPanPos = { x, y };
@@ -382,12 +387,16 @@ export class InputController {
               );
               if (pos) {
                 this.selectingConsole = true;
-                this.pendingConsoleError = hit.type === "console_error" ? hit : null;
+                this.pendingConsoleError =
+                  hit.type === "console_error" ? hit : null;
                 this.consoleDragOrigin = { x, y };
                 this.editor.consoleFocused = true;
                 this.editor.consoleSelection =
                   shift && this.editor.consoleSelection
-                    ? { anchor: this.editor.consoleSelection.anchor, focus: pos }
+                    ? {
+                      anchor: this.editor.consoleSelection.anchor,
+                      focus: pos,
+                    }
                     : { anchor: pos, focus: pos };
                 this.editor.render();
               }
@@ -456,7 +465,8 @@ export class InputController {
 
     const canvasH = this.canvas.height / renderer.dpr;
     if (this.editor.consoleOpen && y >= canvasH - renderer.consoleHeight) {
-      const bodyTop = canvasH - renderer.consoleHeight + renderer.consoleHeaderHeight;
+      const bodyTop =
+        canvasH - renderer.consoleHeight + renderer.consoleHeaderHeight;
       if (this.editor.bottomTab !== "plot" && y >= bodyTop) {
         const pos = renderer.posFromConsoleMouse(
           x,
@@ -516,7 +526,8 @@ export class InputController {
       e.preventDefault();
       if (
         this.consoleDragOrigin &&
-        Math.hypot(x - this.consoleDragOrigin.x, y - this.consoleDragOrigin.y) > 4
+        Math.hypot(x - this.consoleDragOrigin.x, y - this.consoleDragOrigin.y) >
+        4
       ) {
         this.pendingConsoleError = null;
       }
@@ -623,8 +634,10 @@ export class InputController {
       this.editor.consoleOpen &&
       this.editor.bottomTab === "plot" &&
       pr &&
-      x >= pr.x && x <= pr.x + pr.w &&
-      y >= pr.y && y <= pr.y + pr.h
+      x >= pr.x &&
+      x <= pr.x + pr.w &&
+      y >= pr.y &&
+      y <= pr.y + pr.h
     ) {
       e.preventDefault();
       this.editor.zoomPlot(e.deltaY, x, y);
@@ -811,6 +824,25 @@ export class InputController {
       }
     }
 
+    if (
+      !isRenaming &&
+      e.key === "Tab" &&
+      !shift &&
+      !ctrl &&
+      !e.altKey &&
+      !e.metaKey
+    ) {
+      if (this.editor.tryExpandMathAbbreviation?.()) {
+        e.preventDefault();
+        this.editor.closeCompletions(false);
+        this.editor.resetCaretBlink();
+        this.editor.renderer.ensureVisibleCursor(doc, this.editor.consoleOpen);
+        this.syncCaretBounds();
+        this.editor.render();
+        return;
+      }
+    }
+
     const selStartLine = doc.inSelection
       ? doc.getOrderedSelection().start.line
       : editLine;
@@ -941,7 +973,12 @@ export class InputController {
     switch (key) {
       case "a":
         e.preventDefault();
-        if (!isRenaming && this.editor.consoleFocused && this.editor.consoleOpen && this.editor.bottomTab !== "plot") {
+        if (
+          !isRenaming &&
+          this.editor.consoleFocused &&
+          this.editor.consoleOpen &&
+          this.editor.bottomTab !== "plot"
+        ) {
           this.editor.selectConsoleAll();
           break;
         }
