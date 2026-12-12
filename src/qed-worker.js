@@ -1,5 +1,5 @@
 import { analyze } from "./qed/core/analyzer.js";
-import { createModuleLoader } from "./qed/core/module.js";
+import { createModuleLoader } from "./qed/core/modules.js";
 import { Compiler } from "./qed/compiler/compiler.js";
 import { VM, RuntimeError } from "./qed/vm/vm.js";
 
