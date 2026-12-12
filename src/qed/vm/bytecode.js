@@ -82,28 +82,29 @@ export var OpCode;
     OpCode[OpCode["INDEX_SET"] = 63] = "INDEX_SET";
     OpCode[OpCode["SLICE"] = 64] = "SLICE";
     OpCode[OpCode["ITER_INIT"] = 65] = "ITER_INIT";
-    OpCode[OpCode["ITER_NEXT"] = 66] = "ITER_NEXT";
+    OpCode[OpCode["ITER_RANGE"] = 66] = "ITER_RANGE";
+    OpCode[OpCode["ITER_NEXT"] = 67] = "ITER_NEXT";
     // Functions and structs
-    OpCode[OpCode["CLOSURE"] = 67] = "CLOSURE";
-    OpCode[OpCode["CALL"] = 68] = "CALL";
-    OpCode[OpCode["RETURN"] = 69] = "RETURN";
-    OpCode[OpCode["CLONE"] = 70] = "CLONE";
-    OpCode[OpCode["MAKE_INOUT"] = 71] = "MAKE_INOUT";
-    OpCode[OpCode["STRUCT"] = 72] = "STRUCT";
-    OpCode[OpCode["TRAIT"] = 73] = "TRAIT";
-    OpCode[OpCode["ENUM"] = 74] = "ENUM";
-    OpCode[OpCode["BUILD_ENUM"] = 75] = "BUILD_ENUM";
-    OpCode[OpCode["IS_VARIANT"] = 76] = "IS_VARIANT";
-    OpCode[OpCode["GET_VARIANT_FIELD"] = 77] = "GET_VARIANT_FIELD";
-    OpCode[OpCode["ATTACH_TRAIT"] = 78] = "ATTACH_TRAIT";
-    OpCode[OpCode["METHOD"] = 79] = "METHOD";
-    OpCode[OpCode["STATIC_METHOD"] = 80] = "STATIC_METHOD";
-    OpCode[OpCode["FIELD_INIT"] = 81] = "FIELD_INIT";
-    OpCode[OpCode["GET_PROP"] = 82] = "GET_PROP";
-    OpCode[OpCode["SET_PROP"] = 83] = "SET_PROP";
-    OpCode[OpCode["CONSTRUCT"] = 84] = "CONSTRUCT";
-    OpCode[OpCode["INVOKE"] = 85] = "INVOKE";
-    OpCode[OpCode["IMPORT_BUILTIN"] = 86] = "IMPORT_BUILTIN";
+    OpCode[OpCode["CLOSURE"] = 68] = "CLOSURE";
+    OpCode[OpCode["CALL"] = 69] = "CALL";
+    OpCode[OpCode["RETURN"] = 70] = "RETURN";
+    OpCode[OpCode["CLONE"] = 71] = "CLONE";
+    OpCode[OpCode["MAKE_INOUT"] = 72] = "MAKE_INOUT";
+    OpCode[OpCode["STRUCT"] = 73] = "STRUCT";
+    OpCode[OpCode["TRAIT"] = 74] = "TRAIT";
+    OpCode[OpCode["ENUM"] = 75] = "ENUM";
+    OpCode[OpCode["BUILD_ENUM"] = 76] = "BUILD_ENUM";
+    OpCode[OpCode["IS_VARIANT"] = 77] = "IS_VARIANT";
+    OpCode[OpCode["GET_VARIANT_FIELD"] = 78] = "GET_VARIANT_FIELD";
+    OpCode[OpCode["ATTACH_TRAIT"] = 79] = "ATTACH_TRAIT";
+    OpCode[OpCode["METHOD"] = 80] = "METHOD";
+    OpCode[OpCode["STATIC_METHOD"] = 81] = "STATIC_METHOD";
+    OpCode[OpCode["FIELD_INIT"] = 82] = "FIELD_INIT";
+    OpCode[OpCode["GET_PROP"] = 83] = "GET_PROP";
+    OpCode[OpCode["SET_PROP"] = 84] = "SET_PROP";
+    OpCode[OpCode["CONSTRUCT"] = 85] = "CONSTRUCT";
+    OpCode[OpCode["INVOKE"] = 86] = "INVOKE";
+    OpCode[OpCode["IMPORT_BUILTIN"] = 87] = "IMPORT_BUILTIN";
 })(OpCode || (OpCode = {}));
 export const OPCODE_INFO = {
     [OpCode.CONST]: { name: "CONST", operands: "const16" },
@@ -172,6 +173,7 @@ export const OPCODE_INFO = {
     [OpCode.INDEX_SET]: { name: "INDEX_SET", operands: "u8" },
     [OpCode.SLICE]: { name: "SLICE", operands: "u8" },
     [OpCode.ITER_INIT]: { name: "ITER_INIT", operands: "none" },
+    [OpCode.ITER_RANGE]: { name: "ITER_RANGE", operands: "u8" },
     [OpCode.ITER_NEXT]: { name: "ITER_NEXT", operands: "jump16" },
     [OpCode.CLOSURE]: { name: "CLOSURE", operands: "const16" },
     [OpCode.CALL]: { name: "CALL", operands: "u8" },

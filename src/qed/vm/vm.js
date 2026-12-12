@@ -414,17 +414,38 @@ export class VM {
                         });
                         break;
                     }
+                    case OpCode.ITER_RANGE: {
+                        const flags = readU8();
+                        const inclusive = (flags & 1) !== 0;
+                        const hasStep = (flags & 2) !== 0;
+                        const stepVal = hasStep ? this.pop(loc) : undefined;
+                        const endVal = this.pop(loc);
+                        const startVal = this.pop(loc);
+                        this.stack.push(this.createRangeIterator(startVal, endVal, stepVal, inclusive, loc));
+                        break;
+                    }
                     case OpCode.ITER_NEXT: {
                         const dist = readU16();
                         const iter = this.pop(loc);
-                        if (iter.kind !== "Iterator") {
-                            throw new RuntimeError("Corrupt bytecode: expected Iterator.", loc, "Fatal");
+                        if (iter.kind === "Iterator") {
+                            if (iter.index < iter.items.length) {
+                                this.stack.push(iter.items[iter.index++]);
+                            }
+                            else {
+                                frame.ip += dist;
+                            }
                         }
-                        if (iter.index < iter.items.length) {
-                            this.stack.push(iter.items[iter.index++]);
+                        else if (iter.kind === "RangeIterator") {
+                            const nextVal = this.nextRangeValue(iter.state);
+                            if (nextVal !== undefined) {
+                                this.stack.push(nextVal);
+                            }
+                            else {
+                                frame.ip += dist;
+                            }
                         }
                         else {
-                            frame.ip += dist;
+                            throw new RuntimeError("Corrupt bytecode: expected Iterator.", loc, "Fatal");
                         }
                         break;
                     }
@@ -828,35 +849,72 @@ export class VM {
             ip: 0,
         });
     }
-    buildRange(startVal, endVal, stepVal, inclusive, loc) {
+    createRangeIterator(startVal, endVal, stepVal, inclusive, loc) {
         const parts = stepVal ? [startVal, endVal, stepVal] : [startVal, endVal];
         const kind = commonNumericKind(parts, loc);
-        const elements = [];
         if (kind === "BigInt") {
             const start = asBigInt(startVal);
             const end = asBigInt(endVal);
             const step = stepVal ? asBigInt(stepVal) : 1n;
             if (step === 0n)
                 throw new RuntimeError("Range step cannot be zero.", loc, "ValueError");
-            for (let cur = start; step > 0n ? (inclusive ? cur <= end : cur < end) : inclusive ? cur >= end : cur > end; cur += step) {
-                if (elements.length >= this.maxSteps) {
-                    throw new RuntimeError("Range exceeded maximum allowed length.", loc, "Fatal");
-                }
-                elements.push(V.bigint(cur));
-            }
-            return { kind: "List", elements };
+            return {
+                kind: "RangeIterator",
+                state: { elemKind: "BigInt", cur: start, end, step, inclusive },
+            };
         }
         const start = asNumber(startVal);
         const end = asNumber(endVal);
         const step = stepVal ? asNumber(stepVal) : 1;
+        if (!Number.isFinite(start) || !Number.isFinite(end) || !Number.isFinite(step)) {
+            throw new RuntimeError("Range bounds and step must be finite numbers.", loc, "MathError");
+        }
         if (step === 0)
             throw new RuntimeError("Range step cannot be zero.", loc, "ValueError");
-        const wrap = (n) => kind === "Int" ? V.int(n) : kind === "Float" ? V.float(n) : V.double(n);
-        for (let cur = start; step > 0 ? (inclusive ? cur <= end + 1e-12 : cur < end - 1e-12) : inclusive ? cur >= end - 1e-12 : cur > end + 1e-12; cur += step) {
+        const elemKind = kind === "Int" ? "Int" : kind === "Float" ? "Float" : "Double";
+        const eps = elemKind === "Int"
+            ? 0
+            : Math.min(Math.abs(step) * 1e-3, 1e-11 * Math.max(Math.abs(start), Math.abs(end), Math.abs(step)));
+        return {
+            kind: "RangeIterator",
+            state: { elemKind, start, end, step, inclusive, eps, count: 0 },
+        };
+    }
+    nextRangeValue(state) {
+        if (state.elemKind === "BigInt") {
+            const hasNext = state.step > 0n
+                ? state.inclusive ? state.cur <= state.end : state.cur < state.end
+                : state.inclusive ? state.cur >= state.end : state.cur > state.end;
+            if (!hasNext)
+                return undefined;
+            const val = V.bigint(state.cur);
+            state.cur += state.step;
+            return val;
+        }
+        const cur = state.start + state.count * state.step;
+        const hasNext = state.step > 0
+            ? state.inclusive ? cur <= state.end + state.eps : cur < state.end - state.eps
+            : state.inclusive ? cur >= state.end - state.eps : cur > state.end + state.eps;
+        if (!hasNext)
+            return undefined;
+        state.count++;
+        if (state.elemKind === "Int")
+            return V.int(cur);
+        if (state.elemKind === "Float")
+            return V.float(cur);
+        return V.double(cur);
+    }
+    buildRange(startVal, endVal, stepVal, inclusive, loc) {
+        const iter = this.createRangeIterator(startVal, endVal, stepVal, inclusive, loc);
+        const elements = [];
+        while (true) {
+            const val = this.nextRangeValue(iter.state);
+            if (val === undefined)
+                break;
             if (elements.length >= this.maxSteps) {
                 throw new RuntimeError("Range exceeded maximum allowed length.", loc, "Fatal");
             }
-            elements.push(wrap(cur));
+            elements.push(val);
         }
         return { kind: "List", elements };
     }
