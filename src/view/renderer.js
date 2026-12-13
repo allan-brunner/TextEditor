@@ -405,14 +405,18 @@ export class Renderer {
       const y =
         editorTop + this.paddingHeight + i * this.lineHeight - doc.scrollY;
       const lineNumber = String(i + 1).padStart(this.log10NbLines, " ");
-      const hasError = diagnosticsByLine.has(i);
+      const lineDiags = diagnosticsByLine.get(i);
+      const hasError = Boolean(lineDiags?.some((d) => d.severity !== "warning"));
+      const hasWarning = Boolean(lineDiags && !hasError);
 
       ctx.fillStyle = hasError
         ? (theme.get("special") ?? "#f07178")
-        : (theme.get("gutter") ?? "rgba(255, 255, 255, 0.5)");
+        : hasWarning
+          ? (theme.get("literal") ?? "#ffcb6b")
+          : (theme.get("gutter") ?? "rgba(255, 255, 255, 0.5)");
       ctx.fillText(lineNumber, 8, y);
 
-      if (hasError) {
+      if (hasError || hasWarning) {
         ctx.beginPath();
         ctx.arc(4, y + this.fontSize / 2, 2.5, 0, Math.PI * 2);
         ctx.fill();
@@ -1596,6 +1600,45 @@ export class Renderer {
     return Number(val.toPrecision(6)).toString();
   }
 
+  _computePlotBounds(seriesList) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    const ys = [];
+    let hasCurve = false;
+
+    for (const s of seriesList) {
+      if (s.kind === "curve") hasCurve = true;
+      for (const pt of s.points) {
+        if (!pt) continue;
+        if (pt[0] < minX) minX = pt[0];
+        if (pt[0] > maxX) maxX = pt[0];
+        ys.push(pt[1]);
+      }
+    }
+
+    if (!Number.isFinite(minX) || ys.length === 0) return null;
+    if (minX === maxX) { minX -= 1; maxX += 1; }
+
+    ys.sort((a, b) => a - b);
+    let minY = ys[0];
+    let maxY = ys[ys.length - 1];
+
+    if (hasCurve && ys.length >= 20) {
+      const q = (p) => ys[Math.min(ys.length - 1, Math.floor(p * (ys.length - 1)))];
+      const lo = q(0.02);
+      const hi = q(0.98);
+      const span = hi - lo || 1;
+      const capLo = lo - 0.5 * span;
+      const capHi = hi + 0.5 * span;
+      if (minY < capLo) minY = capLo;
+      if (maxY > capHi) maxY = capHi;
+    }
+
+    if (minY === maxY) { minY -= 1; maxY += 1; }
+    const padY = (maxY - minY) * 0.1;
+    return { minX, maxX, minY: minY - padY, maxY: maxY + padY };
+  }
+
   _drawPlotArea(x, y, w, h, theme, mousePos, seriesList, plotView = null, targetCtx = this.ctx) {
     const ctx = targetCtx;
     const isLive = targetCtx === this.ctx;
@@ -1617,22 +1660,9 @@ export class Renderer {
     if (plotView) {
       ({ minX, maxX, minY, maxY } = plotView);
     } else {
-      minX = Infinity; maxX = -Infinity; minY = Infinity; maxY = -Infinity;
-      for (const s of seriesList) {
-        for (const pt of s.points) {
-          if (!pt) continue;
-          if (pt[0] < minX) minX = pt[0];
-          if (pt[0] > maxX) maxX = pt[0];
-          if (pt[1] < minY) minY = pt[1];
-          if (pt[1] > maxY) maxY = pt[1];
-        }
-      }
-      if (!Number.isFinite(minX)) return;
-      if (minX === maxX) { minX -= 1; maxX += 1; }
-      if (minY === maxY) { minY -= 1; maxY += 1; }
-      const padY = (maxY - minY) * 0.1;
-      minY -= padY;
-      maxY += padY;
+      const autoBounds = this._computePlotBounds(seriesList);
+      if (!autoBounds) return;
+      ({ minX, maxX, minY, maxY } = autoBounds);
     }
 
     const padL = 56, padR = 16, padT = 12, padB = 26;
