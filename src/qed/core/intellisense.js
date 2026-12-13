@@ -35,17 +35,23 @@ function runChecker(source, options, extra) {
     checker.checkProgram(parsed.stmts);
     return checker;
 }
+export function findHover(entries, line, col) {
+    let best = null;
+    for (const entry of entries) {
+        if (entry.line === line &&
+            col >= entry.column &&
+            col < entry.column + entry.length &&
+            (!best || entry.length < best.length)) {
+            best = entry;
+        }
+    }
+    return best;
+}
 export function getHover(source, line, col, options = {}) {
     const checker = runChecker(source, options, { collectIntelliSense: true });
     if (!checker)
         return null;
-    const matches = checker.hoverEntries.filter((entry) => entry.line === line &&
-        col >= entry.column &&
-        col < entry.column + entry.length);
-    if (matches.length === 0)
-        return null;
-    matches.sort((a, b) => a.length - b.length);
-    return matches[0];
+    return findHover(checker.hoverEntries, line, col);
 }
 export function getCompletions(source, line, col, options = {}) {
     const lines = source.replace(/\r\n?/g, "\n").split("\n");

@@ -6,7 +6,7 @@ import { initHighlighter } from "./highlighters/index.js";
 import { saveDocument, deleteDocument } from "./storage.js";
 import { analyze } from "./qed/core/analyzer.js";
 import { createModuleLoader } from "./qed/core/modules.js";
-import { getHover, getCompletions } from "./qed/core/intellisense.js";
+import { findHover, getCompletions } from "./qed/core/intellisense.js";
 import { QED_TUTORIALS } from "./tutorials.js";
 
 const MATH_SYMBOLS = [
@@ -115,6 +115,9 @@ export class Editor {
 
     this.hoverInfo = null;
     this.hoverTimer = null;
+    this.hoverEntries = [];
+    this.analyzedDocKey = null;
+    this._rafId = 0;
     this.completionMenu = null;
     this.completionTimer = null;
 
@@ -434,13 +437,18 @@ export class Editor {
   analyzeActiveDocument() {
     if (!this.activeDoc || this.currentLang !== "QED") {
       this.diagnostics = [];
+      this.hoverEntries = [];
+      this.analyzedDocKey = null;
       return null;
     }
     const result = analyze(this.activeDoc.getText(), {
       file: this.activeDoc.id,
       moduleLoader: this.createModuleLoader(),
+      collectIntelliSense: true,
     });
     this.diagnostics = result.diagnostics;
+    this.hoverEntries = result.hoverEntries ?? [];
+    this.analyzedDocKey = `${this.activeDoc.id}:${this.activeDoc.version}`;
     return result;
   }
 
@@ -561,12 +569,15 @@ export class Editor {
     this.hoverTimer = setTimeout(() => {
       this.hoverTimer = null;
       if (this.activeDoc !== targetDoc || this.completionMenu) return;
-      const info = getHover(
-        targetDoc.getText(),
-        line,
-        col,
-        this._getIntelliSenseOptions(),
-      );
+      const docKey = `${targetDoc.id}:${targetDoc.version}`;
+      if (this.analyzedDocKey !== docKey) {
+        if (this.analysisTimer) {
+          clearTimeout(this.analysisTimer);
+          this.analysisTimer = null;
+        }
+        this.analyzeActiveDocument();
+      }
+      const info = findHover(this.hoverEntries, line, col);
       if (info) {
         this.hoverInfo = info;
         this.render();
@@ -1333,6 +1344,14 @@ export class Editor {
   }
 
   render() {
+    if (!this.activeDoc || this._rafId) return;
+    this._rafId = requestAnimationFrame(() => {
+      this._rafId = 0;
+      this._renderNow();
+    });
+  }
+
+  _renderNow() {
     if (!this.activeDoc) return;
     this.renderer.render(
       this.activeDoc,
