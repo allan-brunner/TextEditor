@@ -132,6 +132,23 @@ export class TypeChecker {
             catchType.kind === "Trait" &&
             this.conformsTo(errType.name, catchType.name));
     }
+    warn(message, token) {
+        this.diagnostics.push({
+            ...new TypeCheckError(message, token).toDiagnostic(),
+            severity: "warning",
+        });
+    }
+    isZeroLiteral(expr) {
+        let cur = expr;
+        while (cur.kind === "Grouping")
+            cur = cur.expr;
+        if (cur.kind === "Unary" &&
+            (cur.operator.type === TokenType.PLUS || cur.operator.type === TokenType.MINUS)) {
+            return this.isZeroLiteral(cur.operand);
+        }
+        return ((cur.kind === "IntLit" && cur.value === 0n) ||
+            (cur.kind === "FloatLit" && cur.value === 0));
+    }
     visPrefix(v) {
         return v === "public" ? "" : `${v} `;
     }
@@ -2799,6 +2816,17 @@ export class TypeChecker {
                 const custom = this.resolveBinaryOperator(expr, expr.operator, left, right, expr.left, expr.right);
                 if (custom)
                     return custom;
+                if ((expr.operator.type === TokenType.EQUAL_EQUAL || expr.operator.type === TokenType.BANG_EQUAL) &&
+                    !this.isZeroLiteral(expr.left) &&
+                    !this.isZeroLiteral(expr.right)) {
+                    const isFloatBased = (t) => (t.kind === "Primitive" && (t.name === "Float" || t.name === "Double")) ||
+                        ((t.kind === "Vector" || t.kind === "Matrix") &&
+                            t.element.kind === "Primitive" &&
+                            (t.element.name === "Float" || t.element.name === "Double"));
+                    if (isFloatBased(left) || isFloatBased(right)) {
+                        this.warn(`Exact '${expr.operator.lexeme}' on floating-point values can fail due to rounding; consider '~=' (or '≈').`, expr.operator);
+                    }
+                }
                 return checkBinary(expr.operator, left, right, this.conformsTo);
             }
             case "ApproxEqual": {
