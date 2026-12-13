@@ -65,10 +65,22 @@ export class QedHighlighter extends Highlighter {
   }
 
   tokenize(lineIdx) {
+    const line = this.doc.lineAt(lineIdx);
+    const stateIn = lineIdx > 0 ? this.doc.lineAt(lineIdx - 1).lastState : "normal";
+
+    if (
+      line._tokCache &&
+      line._tokContent === line.content &&
+      line._tokStateIn === stateIn
+    ) {
+      line.lastState = line._tokStateOut;
+      return line._tokCache;
+    }
+
     const tokens = [];
     let i = 0;
-    let state = lineIdx > 0 ? this.doc.lineAt(lineIdx - 1).lastState : "normal";
-    const s = this.doc.lineAt(lineIdx).content;
+    let state = stateIn;
+    const s = line.content;
 
     let commentDepth = state.startsWith("comment:")
       ? Number(state.slice("comment:".length))
@@ -237,7 +249,11 @@ export class QedHighlighter extends Highlighter {
       i++;
     }
 
-    this.doc.lineAt(lineIdx).lastState = state;
+    line.lastState = state;
+    line._tokCache = tokens;
+    line._tokContent = s;
+    line._tokStateIn = stateIn;
+    line._tokStateOut = state;
     return tokens;
   }
 }

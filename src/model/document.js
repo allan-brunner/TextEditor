@@ -14,6 +14,8 @@ export class TextDocument {
       end: { line: 0, col: 0 },
     };
 
+    this.version = 0;
+
     // Per-document viewport scroll state (makes future tabs seamless)
     this.scrollX = 0;
     this.scrollY = 0;
@@ -165,6 +167,7 @@ export class TextDocument {
       this._createBloc(cleanLines.length ? cleanLines : [this._createLine("")]),
     ];
     this._reshapeBlocs();
+    this.version++;
   }
 
   getText() {
@@ -379,13 +382,14 @@ export class TextDocument {
 
     this._reshapeBlocs();
     this.setCursor(start.line, start.col);
+    this.version++;
     return true;
   }
 
   insertText(text) {
     const isSingleChar =
       text.length === 1 && !this.isSpecialChar(text) && !this.inSelection;
-    this.history.record(this.getStateSnapshot(), isSingleChar);
+    this.history.record(() => this.getStateSnapshot(), isSingleChar);
 
     this.deleteSelection();
 
@@ -412,10 +416,11 @@ export class TextDocument {
         insertLines[insertLines.length - 1].length,
       );
     }
+    this.version++;
   }
 
   insertNewLine() {
-    this.history.record(this.getStateSnapshot(), false);
+    this.history.record(() => this.getStateSnapshot(), false);
     this.deleteSelection();
 
     const { line, col } = this.cursor;
@@ -437,11 +442,12 @@ export class TextDocument {
     );
     this._reshapeBlocs();
     this.setCursor(line + 1, nbLeadingSpace);
+    this.version++;
   }
 
   tab() {
     if (this.inSelection) {
-      this.history.record(this.getStateSnapshot(), false);
+      this.history.record(() => this.getStateSnapshot(), false);
       const { start, end } = this.getOrderedSelection();
       for (let i = start.line; i <= end.line; i++) {
         this.lineAt(i).content = "  " + this.lineAt(i).content;
@@ -452,10 +458,11 @@ export class TextDocument {
     } else {
       this.insertText(" ".repeat(this.cursor.col % 2 === 0 ? 2 : 1));
     }
+    this.version++;
   }
 
   untab() {
-    this.history.record(this.getStateSnapshot(), false);
+    this.history.record(() => this.getStateSnapshot(), false);
     if (this.inSelection) {
       const { start, end } = this.getOrderedSelection();
       for (let i = start.line; i <= end.line; i++) {
@@ -502,11 +509,12 @@ export class TextDocument {
         );
       }
     }
+    this.version++;
   }
 
   backspace({ ctrl } = { ctrl: false }) {
     if (this.inSelection) {
-      this.history.record(this.getStateSnapshot(), false);
+      this.history.record(() => this.getStateSnapshot(), false);
       this.deleteSelection();
       return;
     }
@@ -514,7 +522,7 @@ export class TextDocument {
     const { line, col } = this.cursor;
     if (line === 0 && col === 0) return;
 
-    this.history.record(this.getStateSnapshot(), !ctrl && col > 0);
+    this.history.record(() => this.getStateSnapshot(), !ctrl && col > 0);
     const s = this.lineAt(line).content;
 
     if (col > 0) {
@@ -539,11 +547,12 @@ export class TextDocument {
     this.lines[conv.bloc].lines.splice(conv.line, 1);
     this._reshapeBlocs();
     this.setCursor(line - 1, prev.length);
+    this.version++;
   }
 
   delete({ ctrl } = { ctrl: false }) {
     if (this.inSelection) {
-      this.history.record(this.getStateSnapshot(), false);
+      this.history.record(() => this.getStateSnapshot(), false);
       this.deleteSelection();
       return;
     }
@@ -552,7 +561,7 @@ export class TextDocument {
     const s = this.lineAt(line).content;
     if (line === this.getNbLines() - 1 && col === s.length) return;
 
-    this.history.record(this.getStateSnapshot(), !ctrl && col < s.length);
+    this.history.record(() => this.getStateSnapshot(), !ctrl && col < s.length);
 
     if (col < s.length) {
       if (!ctrl) {
@@ -572,6 +581,7 @@ export class TextDocument {
     const conv = this.lineToBlocLine(line + 1);
     this.lines[conv.bloc].lines.splice(conv.line, 1);
     this._reshapeBlocs();
+    this.version++;
   }
 
   // --- Cursor Navigation ---

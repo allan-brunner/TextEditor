@@ -11,7 +11,7 @@ export class HistoryManager {
      * @param {Object} state - { text, cursor, selection, inSelection }
      * @param {boolean} merge - Whether to merge rapid consecutive single-char edits
      */
-    record(state, merge = false) {
+    record(stateOrFn, merge = false) {
         const now = Date.now();
         this.redos = [];
 
@@ -21,6 +21,7 @@ export class HistoryManager {
             return;
         }
 
+        const state = typeof stateOrFn === "function" ? stateOrFn() : stateOrFn;
         const top = this.undos[this.undos.length - 1];
         if (top && top.text === state.text) {
             return;
