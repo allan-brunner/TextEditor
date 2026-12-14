@@ -121,6 +121,7 @@ export class Editor {
     this.analysisTimer = null;
 
     this.hoverInfo = null;
+    this.ctrlHoverTarget = null;
     this.hoverTimer = null;
     this.hoverEntries = [];
     this.analyzedDocKey = null;
@@ -154,6 +155,7 @@ export class Editor {
     this.tutorialMenuOpen = false;
     this.closeCompletions(false);
     this.clearHover(false);
+    this.ctrlHoverTarget = null;
     const doc = this.documents.get(id);
     if (!doc) return;
     if (this.renamingTabId && this.renamingTabId !== id) {
@@ -656,6 +658,77 @@ export class Editor {
         this.render();
       }
     }, 180);
+  }
+
+  getDefinitionAtPixel(x, y) {
+    if (
+      this.currentLang !== "QED" ||
+      !this.activeDoc ||
+      this.renamingTabId ||
+      this.completionMenu ||
+      this.tutorialMenuOpen
+    ) {
+      return null;
+    }
+
+    const r = this.renderer;
+    const h = this.canvas.height / r.dpr;
+    const editorBottom = this.consoleOpen ? h - r.consoleHeight : h;
+    if (y <= r.topBarHeight || y >= editorBottom || x < r.paddingWidth) {
+      return null;
+    }
+
+    const doc = this.activeDoc;
+    const lineIdx = Math.floor(
+      (y - r.topBarHeight + doc.scrollY - r.paddingHeight) / r.lineHeight,
+    );
+    const colIdx = Math.floor((x + doc.scrollX - r.paddingWidth) / r.charWidth);
+    if (lineIdx < 0 || lineIdx >= doc.getNbLines() || colIdx < 0) return null;
+
+    const lineText = doc.lineAt(lineIdx).content;
+    if (colIdx >= lineText.length || /\s/.test(lineText[colIdx])) return null;
+
+    const docKey = `${doc.id}:${doc.version}`;
+    if (this.analyzedDocKey !== docKey) {
+      if (this.analysisTimer) {
+        clearTimeout(this.analysisTimer);
+        this.analysisTimer = null;
+      }
+      this.analyzeActiveDocument();
+    }
+
+    const entry = findHover(this.hoverEntries, lineIdx + 1, colIdx + 1);
+    return entry?.definition ? entry : null;
+  }
+
+  updateCtrlHover(x, y, ctrlHeld) {
+    const next =
+      ctrlHeld && x != null && y != null
+        ? this.getDefinitionAtPixel(x, y)
+        : null;
+    const prev = this.ctrlHoverTarget;
+    const changed =
+      Boolean(prev) !== Boolean(next) ||
+      (prev &&
+        next &&
+        (prev.line !== next.line ||
+          prev.column !== next.column ||
+          prev.length !== next.length));
+    if (changed) {
+      this.ctrlHoverTarget = next;
+      this.render();
+    }
+  }
+
+  goToDefinitionAt(x, y) {
+    const entry = this.getDefinitionAtPixel(x, y);
+    if (!entry?.definition) return false;
+    const { file, line, column } = entry.definition;
+    this.closeCompletions(false);
+    this.clearHover(false);
+    this.ctrlHoverTarget = null;
+    this.jumpToLocation(file ?? this.activeDoc?.id, line, column);
+    return true;
   }
 
   closeCompletions(shouldRender = true) {
@@ -1459,6 +1532,7 @@ export class Editor {
         isRunning: this.isRunning,
         compositionText: this.compositionText,
         hoverInfo: this.hoverInfo,
+        ctrlHoverTarget: this.ctrlHoverTarget,
         completionMenu: this.completionMenu,
         tutorialMenuOpen: this.tutorialMenuOpen,
         tutorials: QED_TUTORIALS,

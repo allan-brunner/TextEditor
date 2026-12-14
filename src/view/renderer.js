@@ -370,6 +370,25 @@ export class Renderer {
       ctx.stroke();
     }
 
+    if (uiState.ctrlHoverTarget && !uiState.renamingTabId) {
+      const t = uiState.ctrlHoverTarget;
+      const ux = this.paddingWidth + (t.column - 1) * this.charWidth - doc.scrollX;
+      const uy =
+        editorTop +
+        this.paddingHeight +
+        (t.line - 1) * this.lineHeight -
+        doc.scrollY +
+        this.fontSize +
+        1;
+      const uw = Math.max(1, t.length) * this.charWidth;
+      ctx.strokeStyle = theme.get("accent") ?? "#3b82f6";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(ux, uy);
+      ctx.lineTo(ux + uw, uy);
+      ctx.stroke();
+    }
+
     // Caret
     if (caretVisible) {
       const cx =
@@ -1202,10 +1221,12 @@ export class Renderer {
     } else if (
       !overCompletion &&
       !overTutorial &&
+      !uiState.ctrlHoverTarget &&
       ((y > this.topBarHeight &&
         y < editorBottom - 4 &&
         x >= this.paddingWidth) ||
-        overRenameBox || overConsoleText)
+        overRenameBox ||
+        overConsoleText)
     ) {
       // Draw I-Beam cursor
       const halfH = overRenameBox ? 7 : Math.round(this.lineHeight * 0.45);

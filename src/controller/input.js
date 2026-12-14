@@ -161,6 +161,26 @@ export class InputController {
       this.editor.mousePos = null;
       this.editor.clearHover(false);
       this.editor.render();
+      this.editor.updateCtrlHover(null, null, false);
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (
+        (e.key === "Control" || e.key === "Meta") &&
+        !e.altKey &&
+        this.editor.mousePos
+      ) {
+        this.editor.updateCtrlHover(
+          this.editor.mousePos.x,
+          this.editor.mousePos.y,
+          true,
+        );
+      }
+    });
+    window.addEventListener("keyup", (e) => {
+      if (e.key === "Control" || e.key === "Meta") {
+        this.editor.updateCtrlHover(null, null, false);
+      }
     });
   }
 
@@ -222,6 +242,7 @@ export class InputController {
       this.editor.closeCompletions(false);
       this.editor.clearHover(false);
       this.editor.toggleTutorialMenu(false, false);
+      this.editor.updateCtrlHover(null, null, false);
       this.editor.render();
     });
     this.canvas.focus();
@@ -427,6 +448,14 @@ export class InputController {
       this.editor.finishRenameTab(true);
     }
 
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.button === 0) {
+      if (this.editor.goToDefinitionAt(x, y)) {
+        e.preventDefault();
+        this.syncCaretBounds();
+        return;
+      }
+    }
+
     this.draggingText = true;
     this.draggingRename = false;
     const doc = this.editor.activeDoc;
@@ -601,6 +630,8 @@ export class InputController {
     }
 
     if (e.buttons !== 1 || !this.draggingText) {
+      const ctrlOnly = (e.ctrlKey || e.metaKey) && !e.altKey;
+      this.editor.updateCtrlHover(x, y, ctrlOnly);
       this.editor.scheduleHover(x, y);
       this.editor.render();
       return;
@@ -640,7 +671,7 @@ export class InputController {
       y >= box.y &&
       y <= box.y + box.h
     ) {
-      this.editor.scrollCompletionWheons(e.deltaY);
+      this.editor.scrollCompletions(e.deltaY);
       return;
     }
     this.editor.closeCompletions(false);

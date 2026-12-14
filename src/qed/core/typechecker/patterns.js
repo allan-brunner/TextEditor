@@ -79,7 +79,7 @@ export function checkPattern(ctx, pat, subjectType, bindings, inOrPat) {
                     throw new TypeCheckError(`Struct pattern '${st.name}' cannot match value of type '${typeToString(subjectType)}'.`, pat.typeName);
                 }
                 const trStr = st.directTraits.length > 0 ? ` : ${st.directTraits.join(", ")}` : "";
-                ctx.recordHover(pat.typeName, "struct", `struct ${st.name}${trStr}`, st.doc);
+                ctx.recordHover(pat.typeName, "struct", `struct ${st.name}${trStr}`, st.doc, st.definition);
             }
             else if (tr) {
                 const ok = subjectType.kind === "Trait" ||
@@ -88,7 +88,7 @@ export function checkPattern(ctx, pat, subjectType, bindings, inOrPat) {
                 if (!ok) {
                     throw new TypeCheckError(`Trait pattern '${tr.name}' cannot match value of type '${typeToString(subjectType)}'.`, pat.typeName);
                 }
-                ctx.recordHover(pat.typeName, "trait", `trait ${tr.name}`, tr.doc);
+                ctx.recordHover(pat.typeName, "trait", `trait ${tr.name}`, tr.doc, tr.definition);
             }
             const seen = new Set();
             for (const fp of pat.fields) {
@@ -113,7 +113,7 @@ export function checkPattern(ctx, pat, subjectType, bindings, inOrPat) {
                     if (field) {
                         ctx.assertMemberAccessible(field.getVisibility, st.name, "field", prop, fp.field);
                         fieldType = field.type;
-                        ctx.recordHover(fp.field, "field", `${ctx.visPrefix(field.getVisibility)}${field.isConst ? "const" : "let"} ${st.name}.${prop}: ${typeToString(field.type)}`, field.doc);
+                        ctx.recordHover(fp.field, "field", `${ctx.visPrefix(field.getVisibility)}${field.isConst ? "const" : "let"} ${st.name}.${prop}: ${typeToString(field.type)}`, field.doc, field.definition);
                     }
                     else {
                         const getter = (st.methods.get(prop) ?? []).find((m) => !m.hasParens && !m.isMutating);
@@ -125,7 +125,7 @@ export function checkPattern(ctx, pat, subjectType, bindings, inOrPat) {
                             if (getter.throwsType)
                                 ctx.recordThrownError(getter.throwsType, fp.field);
                             fieldType = getter.returnType;
-                            ctx.recordHover(fp.field, "method", ctx.formatOverloadSig(`${st.name}.${prop}`, getter), getter.doc);
+                            ctx.recordHover(fp.field, "method", ctx.formatOverloadSig(`${st.name}.${prop}`, getter), getter.doc, getter.definition);
                         }
                     }
                 }
@@ -135,7 +135,7 @@ export function checkPattern(ctx, pat, subjectType, bindings, inOrPat) {
                         if (getter.throwsType)
                             ctx.recordThrownError(getter.throwsType, fp.field);
                         fieldType = getter.returnType;
-                        ctx.recordHover(fp.field, "method", ctx.formatOverloadSig(`${tr.name}.${prop}`, getter), getter.doc);
+                        ctx.recordHover(fp.field, "method", ctx.formatOverloadSig(`${tr.name}.${prop}`, getter), getter.doc, getter.definition);
                     }
                 }
                 if (!fieldType) {
@@ -171,8 +171,8 @@ export function checkPattern(ctx, pat, subjectType, bindings, inOrPat) {
             if (variant.hasFields && !pat.hasBraces) {
                 throw new TypeCheckError(`Payload variant '${enumName}.${varName}' requires '{ ... }' (use '${enumName}.${varName} {}' to ignore fields).`, pat.variant);
             }
-            ctx.recordHover(pat.enumName, "enum", `enum ${en.name}`, en.doc);
-            ctx.recordHover(pat.variant, "field", `${en.name}.${varName}`, variant.doc);
+            ctx.recordHover(pat.enumName, "enum", `enum ${en.name}`, en.doc, en.definition);
+            ctx.recordHover(pat.variant, "field", `${en.name}.${varName}`, variant.doc, variant.definition);
             const seen = new Set();
             for (const fp of pat.fields) {
                 const prop = fp.field.lexeme;
@@ -188,7 +188,11 @@ export function checkPattern(ctx, pat, subjectType, bindings, inOrPat) {
                 if (!fInfo) {
                     throw new TypeCheckError(`Variant '${enumName}.${varName}' has no field '${prop}'.`, fp.field);
                 }
-                ctx.recordHover(fp.field, "field", `${enumName}.${varName}.${prop}: ${typeToString(fInfo.type)}`);
+                ctx.recordHover(fp.field, "field", `${enumName}.${varName}.${prop}: ${typeToString(fInfo.type)}`, undefined, {
+                    ...(en.definition?.file ? { file: en.definition.file } : {}),
+                    line: fInfo.token.line,
+                    column: fInfo.token.column,
+                });
                 checkPattern(ctx, fp.pattern, fInfo.type, bindings, inOrPat);
             }
             return;
