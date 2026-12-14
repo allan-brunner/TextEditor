@@ -866,32 +866,54 @@ export class Renderer {
       h: headerH,
     });
 
-    // 'Clear' Button
-    const clearW = 52;
-    const clearH = 20;
-    const clearX = w - 68 - clearW;
-    const clearY = top + (headerH - clearH) / 2;
-    const clearHovered =
-      mousePos &&
-      mousePos.x >= clearX &&
-      mousePos.x <= clearX + clearW &&
-      mousePos.y >= clearY &&
-      mousePos.y <= clearY + clearH;
-
-    if (clearHovered) {
-      ctx.fillStyle = theme.get("tabHoverBg") ?? "#161f33";
-      ctx.fillRect(clearX, clearY, clearW, clearH);
+    const tab3X = 234;
+    const tab3Label = uiState.bytecodeStale ? "BYTECODE *" : "BYTECODE";
+    const tab3W = 92;
+    ctx.fillStyle =
+      activeTab === "bytecode"
+        ? (theme.get("foreground") ?? "#ffffff")
+        : (theme.get("gutter") ?? "rgba(255, 255, 255, 0.55)");
+    ctx.fillText(tab3Label, tab3X, top + headerH / 2 + 1);
+    if (activeTab === "bytecode") {
+      ctx.fillStyle = theme.get("accent") ?? "#3b82f6";
+      ctx.fillRect(tab3X, top + headerH - 2, tab3W - 10, 2);
     }
-    ctx.fillStyle = theme.get("gutter") ?? "rgba(255, 255, 255, 0.6)";
-    ctx.fillText("Clear", clearX + 8, top + headerH / 2 + 1);
-
     this.uiHitboxes.push({
-      type: "clear_console",
-      x: clearX,
-      y: clearY,
-      w: clearW,
-      h: clearH,
+      type: "bottom_tab_bytecode",
+      x: tab3X - 6,
+      y: top,
+      w: tab3W,
+      h: headerH,
     });
+
+    const clearW = 52;
+    const clearX = w - 68 - clearW;
+    if (activeTab !== "bytecode") {
+      // 'Clear' Button
+      const clearH = 20;
+      const clearY = top + (headerH - clearH) / 2;
+      const clearHovered =
+        mousePos &&
+        mousePos.x >= clearX &&
+        mousePos.x <= clearX + clearW &&
+        mousePos.y >= clearY &&
+        mousePos.y <= clearY + clearH;
+
+      if (clearHovered) {
+        ctx.fillStyle = theme.get("tabHoverBg") ?? "#161f33";
+        ctx.fillRect(clearX, clearY, clearW, clearH);
+      }
+      ctx.fillStyle = theme.get("gutter") ?? "rgba(255, 255, 255, 0.6)";
+      ctx.fillText("Clear", clearX + 8, top + headerH / 2 + 1);
+
+      this.uiHitboxes.push({
+        type: "clear_console",
+        x: clearX,
+        y: clearY,
+        w: clearW,
+        h: clearH,
+      });
+    }
 
     if (activeTab === "plot" && plotCount > 0) {
       // 'Export PNG' button (to the left of Clear)
@@ -975,6 +997,72 @@ export class Renderer {
         uiState.plotView ?? null,
         this.ctx
       );
+      ctx.restore();
+      return;
+    }
+
+    if (activeTab === "bytecode") {
+      const bcLines = uiState.bytecodeLines ?? [];
+      const bcScroll = uiState.bytecodeScrollY ?? 0;
+
+      if (bcLines.length === 0) {
+        ctx.font = `13px ${this.fontFamily}`;
+        ctx.fillStyle = theme.get("gutter") ?? "rgba(255, 255, 255, 0.5)";
+        ctx.textBaseline = "middle";
+        ctx.fillText(
+          "No bytecode yet. Open a valid .qed file to inspect live VM instructions.",
+          16,
+          bodyTop + bodyH / 2,
+        );
+        ctx.restore();
+        return;
+      }
+
+      ctx.font = `${this.consoleFontSize}px ${this.fontFamily}`;
+      ctx.textBaseline = "top";
+      const lineH = this.consoleLineHeight;
+      const startIdx = Math.max(0, Math.floor(bcScroll / lineH));
+      const endIdx = Math.min(bcLines.length, startIdx + Math.ceil(bodyH / lineH) + 1);
+
+      for (let i = startIdx; i < endIdx; i++) {
+        const entry = bcLines[i];
+        const y = bodyTop + 8 + i * lineH - bcScroll;
+        const clickable = typeof entry.line === "number";
+        const hovered =
+          clickable &&
+          mousePos &&
+          mousePos.y >= Math.max(bodyTop, y) &&
+          mousePos.y < Math.min(h, y + lineH);
+
+        if (hovered) {
+          ctx.fillStyle = theme.get("tabHoverBg") ?? "#161f33";
+          ctx.fillRect(0, y - 2, w, lineH);
+        }
+
+        if (entry.isHeader) {
+          ctx.fillStyle = theme.get("accent") ?? "#3b82f6";
+        } else if (uiState.bytecodeStale) {
+          ctx.fillStyle = theme.get("gutter") ?? "rgba(255, 255, 255, 0.5)";
+        } else {
+          ctx.fillStyle = theme.get("foreground") ?? "#e6edf3";
+        }
+        ctx.fillText(entry.text, 12, y);
+
+        if (clickable && y + lineH > bodyTop && y < h) {
+          const hitTop = Math.max(bodyTop, y);
+          const hitBottom = Math.min(h, y + lineH);
+          this.uiHitboxes.push({
+            type: "bytecode_line",
+            line: entry.line,
+            column: entry.column ?? 1,
+            x: 0,
+            y: hitTop,
+            w,
+            h: hitBottom - hitTop,
+          });
+        }
+      }
+
       ctx.restore();
       return;
     }
@@ -1090,7 +1178,7 @@ export class Renderer {
 
     const overConsoleText =
       consoleOpen &&
-      uiState.bottomTab !== "plot" &&
+      uiState.bottomTab === "console" &&
       y > editorBottom + this.consoleHeaderHeight;
 
     if (onResizeBorder) {

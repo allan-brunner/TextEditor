@@ -308,6 +308,15 @@ export class InputController {
         this.editor.setBottomTab("plot");
         return;
       }
+      if (hit.type === "bottom_tab_bytecode") {
+        this.editor.setBottomTab("bytecode");
+        return;
+      }
+      if (hit.type === "bytecode_line") {
+        this.editor.jumpToLocation(this.editor.activeDoc?.id, hit.line, hit.column);
+        this.syncCaretBounds();
+        return;
+      }
       if (hit.type === "export_plot") {
         this.editor.exportPlotPNG();
         return;
@@ -372,7 +381,7 @@ export class InputController {
               this.panningPlot = true;
               this.lastPanPos = { x, y };
             }
-          } else {
+          } else if (this.editor.bottomTab === "console") {
             const canvasH = this.canvas.height / this.editor.renderer.dpr;
             const bodyTop =
               canvasH -
@@ -467,7 +476,7 @@ export class InputController {
     if (this.editor.consoleOpen && y >= canvasH - renderer.consoleHeight) {
       const bodyTop =
         canvasH - renderer.consoleHeight + renderer.consoleHeaderHeight;
-      if (this.editor.bottomTab !== "plot" && y >= bodyTop) {
+      if (this.editor.bottomTab === "console" && y >= bodyTop) {
         const pos = renderer.posFromConsoleMouse(
           x,
           y,
@@ -560,6 +569,14 @@ export class InputController {
         this.editor.consoleScrollY,
         maxScroll,
       );
+      const maxBcScroll = Math.max(
+        0,
+        (this.editor.bytecodeLines?.length ?? 0) * lineH - visibleH,
+      );
+      this.editor.bytecodeScrollY = Math.min(
+        this.editor.bytecodeScrollY,
+        maxBcScroll,
+      );
 
       renderer.ensureVisibleCursor(
         this.editor.activeDoc,
@@ -623,7 +640,7 @@ export class InputController {
       y >= box.y &&
       y <= box.y + box.h
     ) {
-      this.editor.scrollCompletions(e.deltaY);
+      this.editor.scrollCompletionWheons(e.deltaY);
       return;
     }
     this.editor.closeCompletions(false);
@@ -647,7 +664,15 @@ export class InputController {
     if (this.editor.consoleOpen && y >= canvasH - renderer.consoleHeight) {
       if (ctrl) {
         renderer.zoomConsole(e.deltaY);
-      } else {
+      } else if (this.editor.bottomTab === "bytecode") {
+        const lineH = renderer.consoleLineHeight;
+        const visibleH = renderer.consoleHeight - renderer.consoleHeaderHeight - 16;
+        const maxScroll = Math.max(0, (this.editor.bytecodeLines?.length ?? 0) * lineH - visibleH);
+        this.editor.bytecodeScrollY = Math.max(
+          0,
+          Math.min(maxScroll, this.editor.bytecodeScrollY + e.deltaY),
+        );
+      } else if (this.editor.bottomTab === "console") {
         const lineH = renderer.consoleLineHeight;
         const visibleH =
           renderer.consoleHeight - renderer.consoleHeaderHeight - 16;
@@ -977,7 +1002,7 @@ export class InputController {
           !isRenaming &&
           this.editor.consoleFocused &&
           this.editor.consoleOpen &&
-          this.editor.bottomTab !== "plot"
+          this.editor.bottomTab === "console"
         ) {
           this.editor.selectConsoleAll();
           break;

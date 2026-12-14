@@ -7,6 +7,8 @@ import { saveDocument, deleteDocument } from "./storage.js";
 import { analyze } from "./qed/core/analyzer.js";
 import { createModuleLoader } from "./qed/core/modules.js";
 import { findHover, getCompletions } from "./qed/core/intellisense.js";
+import { Compiler } from "./qed/compiler/compiler.js";
+import { disassembleProgram } from "./qed/vm/disassembler.js";
 import { QED_TUTORIALS } from "./tutorials.js";
 
 const MATH_SYMBOLS = [
@@ -110,6 +112,11 @@ export class Editor {
 
     this.plotView = null;
 
+    this.bytecodeLines = [];
+    this.bytecodeScrollY = 0;
+    this.bytecodeStale = false;
+    this.lastValidAnalysis = null;
+
     this.diagnostics = [];
     this.analysisTimer = null;
 
@@ -154,6 +161,10 @@ export class Editor {
     }
     this.activeDoc = doc;
     this.syncMetadataAndStates(0);
+    this.bytecodeLines = [];
+    this.bytecodeScrollY = 0;
+    this.bytecodeStale = false;
+    this.lastValidAnalysis = null;
     this.analyzeActiveDocument();
     this.render();
   }
@@ -293,15 +304,18 @@ export class Editor {
 
     const { line, col } = doc.cursor;
     const before = doc.lineAt(line).content.slice(0, col);
-    const match = before.match(/\\([A-Za-z]+)$/);
+    const match = before.match(/(?:^|[^\\])\\([A-Za-z]+)$/);
     if (!match) return false;
+    const cmdLen = 1 + match[1].length;
+    const startCol = col - cmdLen;
+    if (!this._isMathAbbrevAllowed(doc, line, startCol)) return false;
 
     const sym = MATH_ABBREVS[match[1]];
     if (!sym) return false;
 
     doc.inSelection = true;
     doc.selection = {
-      start: { line, col: col - match[0].length },
+      start: { line, col: startCol },
       end: { line, col },
     };
     doc.insertText(sym);
@@ -439,6 +453,9 @@ export class Editor {
       this.diagnostics = [];
       this.hoverEntries = [];
       this.analyzedDocKey = null;
+      this.bytecodeLines = [];
+      this.bytecodeStale = false;
+      this.lastValidAnalysis = null;
       return null;
     }
     const result = analyze(this.activeDoc.getText(), {
@@ -449,6 +466,16 @@ export class Editor {
     this.diagnostics = result.diagnostics;
     this.hoverEntries = result.hoverEntries ?? [];
     this.analyzedDocKey = `${this.activeDoc.id}:${this.activeDoc.version}`;
+
+    if (result.ok) {
+      this.lastValidAnalysis = result;
+      this.bytecodeStale = false;
+      if (this.consoleOpen && this.bottomTab === "bytecode") {
+        this.refreshBytecode(result);
+      }
+    } else {
+      this.bytecodeStale = true;
+    }
     return result;
   }
 
@@ -485,6 +512,52 @@ export class Editor {
     this.syncMetadataAndStates(startLine);
     this.scheduleSave();
     this.scheduleAnalysis();
+  }
+
+  refreshBytecode(analysisResult = null) {
+    if (!this.activeDoc || this.currentLang !== "QED") {
+      this.bytecodeLines = [];
+      return;
+    }
+    const docKey = `${this.activeDoc.id}:${this.activeDoc.version}`;
+    if (!analysisResult && this.analyzedDocKey !== docKey) {
+      if (this.analysisTimer) {
+        clearTimeout(this.analysisTimer);
+        this.analysisTimer = null;
+      }
+      this.analyzeActiveDocument();
+      return;
+    }
+    const res = analysisResult ?? this.lastValidAnalysis;
+    if (!res || !res.ok) {
+      this.bytecodeStale = true;
+      return;
+    }
+    try {
+      const proto = new Compiler().compileProgram(res.ast, false, res);
+      const text = disassembleProgram(proto);
+      this.bytecodeLines = text.split("\n").map((raw) => {
+        const locMatch = raw.match(/^\d{4,}\s+(\d+):(\d+)\s+/);
+        return {
+          text: raw,
+          isHeader: raw.startsWith("== "),
+          ...(locMatch
+            ? { line: Number(locMatch[1]), column: Number(locMatch[2]) }
+            : {}),
+        };
+      });
+      this.bytecodeStale = false;
+      const lineH = this.renderer.consoleLineHeight;
+      const visibleH =
+        this.renderer.consoleHeight - this.renderer.consoleHeaderHeight - 16;
+      const maxScroll = Math.max(0, this.bytecodeLines.length * lineH - visibleH);
+      this.bytecodeScrollY = Math.min(this.bytecodeScrollY, maxScroll);
+    } catch (err) {
+      this.bytecodeLines = [
+        { text: `Disassembly error: ${err?.message ?? err}`, isHeader: false },
+      ];
+      this.bytecodeStale = true;
+    }
   }
 
   _getIntelliSenseOptions() {
@@ -815,6 +888,9 @@ export class Editor {
 
   toggleConsole(forceState = null) {
     this.consoleOpen = forceState !== null ? forceState : !this.consoleOpen;
+    if (this.consoleOpen && this.bottomTab === "bytecode") {
+      this.refreshBytecode();
+    }
     this.renderer.ensureVisibleCursor(this.activeDoc, this.consoleOpen);
     this.render();
   }
@@ -1059,7 +1135,11 @@ export class Editor {
   }
 
   setBottomTab(tab) {
+    if (tab !== "console") this.clearConsoleSelection(false);
     this.bottomTab = tab;
+    if (tab === "bytecode") {
+      this.refreshBytecode();
+    }
     this.render();
   }
 
@@ -1069,6 +1149,7 @@ export class Editor {
       return;
     }
 
+    this.bottomTab = "console";
     this.toggleConsole(true);
     const file = this.activeDoc.id;
     const lang = this.currentLang || "TXT";
@@ -1093,7 +1174,6 @@ export class Editor {
     this.render();
 
     this.plotSeries = [];
-    this.bottomTab = "console";
 
     this.diagnostics = [];
     const worker = new Worker(new URL("./qed-worker.js", import.meta.url), {
@@ -1370,6 +1450,9 @@ export class Editor {
         consoleLogs: this.consoleLogs,
         consoleScrollY: this.consoleScrollY,
         consoleSelection: this.getOrderedConsoleSelection(),
+        bytecodeLines: this.bytecodeLines,
+        bytecodeScrollY: this.bytecodeScrollY,
+        bytecodeStale: this.bytecodeStale,
         saveStatus: this.saveStatus,
         resizingConsole: Boolean(this.input?.resizingConsole),
         diagnostics: this.diagnostics,
